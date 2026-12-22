@@ -370,7 +370,8 @@ def test_launchers_exist_and_use_the_venv():
     assert ".venv/bin/python" in cmd and '-m apptracker "$@"' in cmd
     for text in (bat, cmd):
         assert "pip install -r requirements.txt -r requirements-tracker.txt" in text
-        assert "import fastapi, uvicorn" in text
+        assert "import fastapi, uvicorn, python_multipart," in text
+        assert "find_spec" not in text and "'multipart'" not in text  # as api.py imports it
         assert "3, 11" in text
     assert bat.count("pause") >= 4                 # every error path waits
     assert cmd.count("fail ") >= 4 and "read -r -p" in cmd
@@ -489,6 +490,46 @@ def test_readme_tracker_section_covers_using_it():
     site = _section(text, "\n## The site")
     assert "Export my marks" in site and "no network request" in site
     assert "127.0.0.1" in site or "locally" in site
+
+
+# Labels the README quotes; each must exist in the page code, so the guide
+# and the UI cannot drift apart silently.
+README_UI_LABELS = [
+    "My applications", "CVs", "Settings", "Tracker mode · only on this computer", "Quit",
+    "Stop the tracker?", "Stop the tracker", "Cancel", "Tracker stopped",
+    "Welcome: set up the tracker", "Fix the data folder",
+    "Your published job site (confirm or correct)", "Not now", "Save and continue",
+    "How the tracker works", "Got it", "Show the tour",
+    "Data folder", "Use the suggested folder", "Open data folder", "Save folder",
+    "Use this folder", "Job list", "Address of your published job site", "Save address",
+    "Load from my published site", "Statuses and reminders",
+    "Statuses, one per line, in order", "Save statuses",
+    "Remind me about Applied or Assessment with no change after (days)", "Save days",
+    "Search index and backups", "Rebuild search index", "Back up now", "Export",
+    "Include the job description text", "Download CSV", "job-applications-",
+    "Export calendar (.ics)", "Import marks from the public site", "Marks file (.json)",
+    "Will be added", "Already tracked, left as they are", "Unknown, not imported",
+    "Help", "Add manually…", "Add an application by hand",
+    "Drop your CV here (and a cover letter, if any)", "Choose files…",
+    "Name", "File", "First used", "Last used", "Used for", "Preview", "Save name",
+    "Hide jobs I've applied to", "Only tracked jobs", "Mark No response", "Snooze ",
+    "Search applications", "Possible repost", "Link to the new posting", "JD missing",
+    "Export my marks",
+]
+
+
+def test_readme_labels_match_the_ui():
+    sec = " ".join(_section(README.read_text(encoding="utf-8"), "\n## Tracker").split())
+    code = "".join((REPO / "site" / n).read_text(encoding="utf-8")
+                   for n in ("tracker.js", "app.js", "index.html"))
+    for label in README_UI_LABELS:
+        assert label in sec or label == "Snooze ", f"README lacks {label!r}"
+        assert label in code, f"the UI no longer has {label!r}"
+    assert "Snooze 7 days" in sec and "SNOOZE_DAYS = 7" in code.replace("  ", " ")
+    assert "Import N applications" in sec and '"Import " + create.length' in code
+    known = sec[sec.index("### Known limits"):sec.index("### Design notes")]
+    for needle in ("3.12.1", "time limit", "seen", "CV"):
+        assert needle in known, needle
 
 
 def test_readme_holds_no_personal_paths():

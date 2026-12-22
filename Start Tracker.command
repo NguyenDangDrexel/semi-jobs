@@ -31,7 +31,7 @@ fi
        "Install a newer Python from https://www.python.org/downloads/ and then, in this folder, run:" \
        "$SETUP"
 
-"$PY" -c 'import fastapi, uvicorn, platformdirs, markdownify, bs4, pypdf, requests, yaml; import importlib.util as u; assert u.find_spec("python_multipart") or u.find_spec("multipart")' >/dev/null 2>&1 ||
+"$PY" -c 'import fastapi, uvicorn, python_multipart, platformdirs, markdownify, bs4, pypdf, requests, yaml' >/dev/null 2>&1 ||
   fail "The tracker requirements are missing. In this folder, run:" \
        "  $PY -m pip install -r requirements.txt -r requirements-tracker.txt" \
        "and then start the tracker again."

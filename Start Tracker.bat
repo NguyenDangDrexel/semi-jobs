@@ -32,7 +32,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-%PY% -c "import fastapi, uvicorn, platformdirs, markdownify, bs4, pypdf, requests, yaml; import importlib.util as u; assert u.find_spec('python_multipart') or u.find_spec('multipart')" >nul 2>nul
+%PY% -c "import fastapi, uvicorn, python_multipart, platformdirs, markdownify, bs4, pypdf, requests, yaml" >nul 2>nul
 if errorlevel 1 (
   echo The tracker requirements are missing. In this folder, run:
   echo   %PY% -m pip install -r requirements.txt -r requirements-tracker.txt

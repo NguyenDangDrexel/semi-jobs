@@ -275,7 +275,7 @@ last 30 days and `feed.xml` is an RSS feed of new postings.
   `semi-jobs-marks-YYYY-MM-DD.json`, the job IDs you marked Saved or Applied
   in this browser. The file is built in the page: no network request is
   made and nothing leaves the browser. Import it in the tracker
-  (Settings → Import marks).
+  (Settings → Import marks from the public site).
 - **Tracker mode** appears only when the page is served by
   `python -m apptracker` on your own computer (127.0.0.1); it runs only
   locally and never on the public site, which makes no tracker requests.
@@ -315,79 +315,84 @@ Once, in the repo folder, with the venv from [Running locally](#running-locally)
   `Start Tracker.command` on macOS (the first time, macOS may ask you to
   confirm: right-click it, then Open). It uses the repo's `.venv` when there
   is one, starts the tracker and opens your browser. If the tracker
-  requirements are missing, it says so and shows the `pip install` command
-  to run; on any error the window stays open so you can read it.
+  requirements are missing, it says so and shows the `pip install` command;
+  on any error the window stays open so you can read it.
 - **Or from a terminal:** `python -m apptracker` (with the venv active).
-  Options: `--port N` (first port to try), `--no-browser`, and
-  `--data-folder PATH` (use that folder for this run only).
-- Keep the launcher window open while you use the tracker; closing the
-  browser tab does not stop it. See [Quitting](#quitting).
+  Options: `--port N`, `--no-browser`, and `--data-folder PATH` (that folder
+  for this run only).
+- Keep the launcher window open while you use the tracker. Closing the
+  browser tab does not stop it; see [Quitting](#quitting).
+
+The top bar shows **Jobs**, **My applications** (with a count), **CVs** and
+**Settings**, the note "Tracker mode · only on this computer", and **Quit**.
 
 ### First run
 
-The page asks for two things:
+The dialog **"Welcome: set up the tracker"** asks for:
 
-- **Data folder:** where your applications are kept. The default is
+- **Data folder:** where your applications are kept. The suggestion is
   `Documents/JobApplications`; choose another folder if you like. If it is
   in OneDrive, Dropbox or Google Drive, it syncs, and you can read the phone
   report there (see [On your phone](#on-your-phone)).
-- **Published site URL:** `https://nguyendangdrexel.github.io/semi-jobs/`,
-  used only by "Load from my published site" on a second computer.
+- **Your published job site (confirm or correct):**
+  `https://nguyendangdrexel.github.io/semi-jobs/`, used only by "Load from
+  my published site" (see [Settings](#settings)).
 
-The job list itself comes from the main `semi-jobs` checkout's
+Click **Save and continue** (or **Not now** to look around first). The tour
+**"How the tracker works"** follows; close it with **Got it**, and open it
+again any time with Settings → Help → **Show the tour**. If the data folder
+later becomes unusable (removed, renamed, unplugged), the same dialog opens
+as **"Fix the data folder"**.
+
+The job list comes from the main `semi-jobs` checkout's
 `site/data/jobs.json`, which the daily scrape refreshes every morning.
 
 ### Setting a status
 
-Every row of the Full-time, Intern and All tables gets a status dropdown
-(empty means not tracked). Every change is saved with the date and time in
-the application's history.
+In **Jobs**, every row of the Full-time, Intern and All tables has a status
+dropdown (empty means not tracked). Every change is saved with the date and
+time in the application's history.
 
 - **Saved** creates the application and fetches the job description right
-  away, because postings often close before you apply. If the fetch fails,
-  the application is still created and marked **JD missing**, with Fetch and
+  away, because postings often close before you apply. If that fails, the
+  application is still created and marked **JD missing**, with Fetch and
   Paste buttons.
 - **Applied** opens the Applied panel (next section).
-- **Interview** asks for an optional date and time; it appears in Needs
+- **Interview** asks for an optional date and time; it shows in Needs
   attention and in the calendar export.
-- New filters: "Hide jobs I've applied to", "Only tracked jobs" and status.
-  In tracker mode the site's own Saved/Applied marks and their filters are
-  hidden, so there is only one system.
+- Extra filters: **Hide jobs I've applied to**, **Only tracked jobs** and
+  status. The public site's own Saved/Applied marks and their filters are
+  hidden in tracker mode, so there is only one system.
 
 ### Applying
 
 Choose **Applied** on the job's row. In the Applied panel:
 
 1. **Check the job description.** It is fetched for Workday, Greenhouse,
-   Lever and Ashby postings (or shown, if it was saved at Saved time). Read
-   it and correct it if needed. For other companies, or when the fetch
-   fails, paste it into the box.
-2. **Drop your CV** anywhere on the panel, or click to choose the file:
-   PDF, Word (.docx, .doc), RTF, ODT, TXT or Markdown, up to 20 MB. The file
-   is copied; your original is never moved or changed. If you used the same
-   file before, the panel says so ("Same CV as used for 4 other
-   applications"). Add a cover letter or other files the same way and pick
-   their type.
+   Lever and Ashby postings (or shown, if it was saved at Saved time).
+   Correct it if needed. For other companies, or when the fetch fails,
+   paste it into the box.
+2. **Drop your CV** on the panel ("Drop your CV here (and a cover letter,
+   if any)"), or use **Choose files…**: PDF, Word (.docx, .doc), RTF, ODT,
+   TXT or Markdown, up to 20 MB. The file is copied; your original is never
+   moved or changed. If you used the same file before, the panel says so
+   ("Same CV as used for 4 other applications"). Add a cover letter or
+   other files the same way and pick their type.
 3. Fill in the date applied (today by default) and, if you like, notes, a
    contact and a follow-up date.
-4. **Save** with the button or Ctrl+Enter (Cmd+Enter on a Mac).
+4. **Save**, or Ctrl+Enter (Cmd+Enter on a Mac).
 
 Each application becomes a normal folder in your data folder,
 `applications/<date>_<company>_<title>_<id>/`, with `application.json`, the
 job description (`job_description.md`) and the copied files (`cv - <your
-file name>`). It is kept when the posting closes. Jobs the scraper does not
-cover can be added by hand with **Add manually**; the **CVs** view lists
-each distinct CV file with the applications that used it.
+file name>`). It stays when the posting closes.
 
 ### My applications and Needs attention
 
-The **My applications** tab lists every tracked job: date applied, company,
-title, status, CV used, follow-up, and a "Posting closed" badge when the
-posting is gone. Click a column to sort (newest applied first by default),
-filter by status and dates, and see the counts per status at the top.
-Click an application to open it: job description (with Copy), CV preview,
-history and notes, plus Edit, Open folder, Open CV, Add file and Delete
-(Delete moves the folder to `trash/` in the data folder).
+**My applications** lists every tracked job: date applied, company, title,
+status, CV used, follow-up, and a "Posting closed" badge when the posting
+is gone. Click a column to sort (newest applied first by default), filter
+by status and dates, and see the counts per status at the top.
 
 **Needs attention** is shown first:
 
@@ -397,41 +402,68 @@ history and notes, plus Edit, Open folder, Open CV, Add file and Delete
 - interviews in the next 7 days;
 - saved jobs whose posting closed.
 
-When a tracked posting closes and a similar job from the same company
-appears, the application shows **Possible repost** with "Link to the new
-posting". Nothing is linked unless you click it.
+Click an application to open it: job description (with Copy), CV preview,
+history and notes, plus Edit, Open folder, Open CV, Add file and Delete
+(Delete moves the folder to `trash/` in the data folder). When a tracked
+posting closes and a similar job from the same company appears, it shows
+**Possible repost** with **Link to the new posting**; nothing is linked
+unless you click it.
+
+**Add manually…** (in My applications) opens "Add an application by hand"
+for jobs the scraper does not cover: company and title are required; add
+the link, location and pasted job description if you have them, drop the
+CV, then **Save** (Ctrl/Cmd+Enter).
+
+### CVs
+
+One row per distinct CV file (the same file used for several applications
+is one row), with the columns Name, File, First used, Last used, Used for
+and Preview. Type a name such as "CV v3 – packaging" and click **Save
+name**; click a row or **Preview** to see the file.
 
 ### Search
 
-Type in the search box of My applications. It finds applications by any
-word in the company, title, notes or saved job description, and highlights
-the matches. (Text inside CVs is not searched.)
+Type in **Search applications** in My applications. It finds applications
+by any word in the company, title, notes or saved job description, and
+highlights the matches.
 
-### Backups
+### Settings
 
-**Settings → Back up now** zips the whole data folder (without old backups)
-into `backups/` inside it. The last 10 backups are kept; older ones are
-deleted. They sit in the same folder, so copy one elsewhere now and then if
-you want a copy that survives losing the folder.
-
-### Exports: CSV and calendar
-
-- **Settings → Export CSV:** one row per application, for a spreadsheet.
-  Tick the option to include the job description text.
-- **Settings → Export calendar (.ics):** writes `calendar.ics` into the data
-  folder with your interviews and follow-up dates. Import it into any
-  calendar app. Nothing is sent anywhere.
+- **Data folder:** the folder in use, with **Use the suggested folder**,
+  **Open data folder** (opens it in Explorer or Finder) and **Save folder**
+  (to switch, see [Moving the data folder](#moving-the-data-folder)).
+- **Job list:** "Address of your published job site" with **Save address**,
+  and **Load from my published site**, for a computer that does not run the
+  daily scrape. It replaces the job list in that tab only; reload the page
+  to go back to the local list, and after changing the address.
+- **Statuses and reminders:** "Statuses, one per line, in order" with
+  **Save statuses** (Saved and Applied must stay; at most 50); "Remind me
+  about Applied or Assessment with no change after (days)" with **Save
+  days**.
+- **Search index and backups:** **Rebuild search index** (if search seems
+  out of date; the index is rebuilt from the folders) and **Back up now**,
+  which zips the data folder into `backups/` inside it and keeps the last
+  10. Copy one elsewhere now and then for a copy that survives losing the
+  folder.
+- **Export:** **Download CSV** saves `job-applications-YYYY-MM-DD.csv`, one
+  row per application (tick "Include the job description text" to add the
+  JD). **Export calendar (.ics)** writes `calendar.ics` into the data folder
+  with your interviews and follow-ups, for any calendar app. Nothing is sent
+  anywhere.
+- **Import marks from the public site:** see
+  [Importing marks](#importing-marks-from-the-public-site).
+- **Help:** **Show the tour**.
 
 ### On your phone
 
 The tracker itself stays on your computer. After every change, and when it
 starts, it writes `report.html` into the data folder: a read-only page with
-Needs attention, your applications by status (company, title, dates, posting
-link, CV name) and the saved job descriptions in sections you can open. If
-the data folder is in OneDrive, open the OneDrive app on your phone, go to
-the data folder and tap `report.html` (Dropbox and Google Drive work the
-same way). It contains no CV contents, notes or contacts, and makes no
-network requests.
+Needs attention, your applications by status (company, title, dates,
+posting link, CV name) and the saved job descriptions in sections you can
+open. If the data folder is in OneDrive, open the OneDrive app on your
+phone, go to the data folder and tap `report.html` (Dropbox and Google
+Drive work the same way). It holds no CV contents, notes or contacts, and
+makes no network requests.
 
 ### Moving the data folder
 
@@ -439,11 +471,11 @@ The tracker never moves your files itself. To move them:
 
 1. **Quit** the tracker.
 2. Move the whole data folder (with Explorer or Finder) to its new place.
-3. Start the tracker, open **Settings**, enter the new path as the data
-   folder and save.
+3. Start the tracker again, open **Settings → Data folder**, enter the new
+   path, click **Save folder**, then **Use this folder**.
 
 The tracker then reads the applications from the new place and updates its
-search index. Before switching it checks that every application, file and
+search index. Before switching, it checks that every application, file and
 trash name still fits the 260-character path limit of Windows at the new
 location; if some do not, it refuses and says how many are too long, so
 choose a shorter path. A folder inside the repo, a folder that contains the
@@ -455,17 +487,32 @@ to it.
 ### Importing marks from the public site
 
 Saved/Applied marks you made on the public site live only in that browser.
-To bring them over: on the public site, click **Export my marks** in the
-footer (it downloads `semi-jobs-marks-YYYY-MM-DD.json`); then in the tracker,
-**Settings → Import marks** and choose that file. It creates Saved and
-Applied applications for those jobs, never changes or duplicates ones you
-already track, and lists job IDs it could not find.
+To bring them over:
+
+1. On the public site, click **Export my marks** in the footer. It
+   downloads `semi-jobs-marks-YYYY-MM-DD.json`.
+2. In the tracker, Settings → **Import marks from the public site**: choose
+   that file in "Marks file (.json)".
+3. Check the plan, which lists the job ids under "Will be added", "Already
+   tracked, left as they are" and "Unknown, not imported".
+4. Click **Import N applications**. Existing applications are never changed
+   or duplicated.
 
 ### Quitting
 
-Click **Quit** in the page, or press Ctrl+C in the launcher window. Any
-pending report update is written before it stops. Start it again with the
-launcher or `python -m apptracker`.
+Click **Quit**, then **Stop the tracker** in "Stop the tracker?" (or
+**Cancel**); the page then shows "Tracker stopped". Ctrl+C in the launcher
+window works too. Start it again with the launcher or `python -m apptracker`.
+
+### Known limits
+
+- On Python 3.12.1, `html.parser` is very slow on some malformed job pages.
+  The JD conversion now runs under a time limit; upgrading to the latest
+  Python 3.12 release also helps.
+- The tour does not remember that you have seen it (there is no "seen"
+  flag).
+- Search does not cover the text inside CVs. That is a possible later
+  feature, to be asked about first.
 
 ### Design notes
 
