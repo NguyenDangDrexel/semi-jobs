@@ -10,7 +10,8 @@ never in the data folder, so a synced data folder never carries a database.
   application.json and job_description.md) and re-indexes only what changed,
   so edits and deletes made outside the app are picked up on startup.
 - rebuild(store): drops everything and indexes again; gives identical results.
-- Indexed: company, title, notes, JD text, contact, and cv_text (extracted CV
+- Indexed: company, title, notes, JD text (job_description.md with its
+  Markdown backslash escapes removed), contact, and cv_text (extracted CV
   text, keyed by SHA-256; only searched when include_cv=True).
 
 Search results carry snippets as parts [{"text": str, "match": bool}], so the
@@ -68,6 +69,17 @@ def _clean(text: Any) -> str:
     s = s.replace(_OPEN, "").replace(_CLOSE, "")
     s = s.encode("utf-8", errors="replace").decode("utf-8")      # lone surrogates
     return s[:_MAX_TEXT]
+
+
+def _jd_text(md: str) -> str:
+    """job_description.md as plain text for search: the Markdown backslash
+    escapes of scraper/jd.py removed, so snippets show "C++ <b> [x]" and not
+    "C++ \\<b> \\[x\\]"."""
+    try:
+        from scraper.jd import unescape_markdown
+    except ImportError:                   # tracker extras missing: index it as it is
+        return md
+    return unescape_markdown(md)
 
 
 def _parts(marked: str) -> list[dict]:
@@ -222,7 +234,7 @@ class Index:
             pass
         values = {
             "company": _clean(snap.get("company")), "title": _clean(snap.get("title")),
-            "notes": _clean(rec.get("notes")), "jd": _clean(jd),
+            "notes": _clean(rec.get("notes")), "jd": _clean(_jd_text(jd)),
             "contact": _clean(rec.get("contact")), "cv_text": _clean(self._cv_text(folder, rec)),
         }
         row = (rec["id"], str(folder), sig, *(values[f] for f in FIELDS))

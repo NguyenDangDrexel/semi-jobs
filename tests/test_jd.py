@@ -210,9 +210,8 @@ def test_lever_plain_fallback_and_eu_region():
 RIGETTI_ID = "737e2452-a69a-4e87-81ac-eae4e5029dd2"
 
 
-def test_lever_relevant_posting_and_keyword_match():
+def test_lever_relevant_posting():
     """A real (trimmed) packaging posting from a public Lever board (Rigetti)."""
-    from apptracker import cvtext
     company = {"name": "Rigetti", "platform": "lever", "slug": "rigetti"}
     job = {"id": f"Rigetti:{RIGETTI_ID}", "company": "Rigetti",
            "url": f"https://jobs.lever.co/rigetti/{RIGETTI_ID}"}
@@ -226,11 +225,9 @@ def test_lever_relevant_posting_and_keyword_match():
     assert "- Strong background in SPC and DOE methodologies, GR&R," in md
     assert md.endswith("**About Rigetti**\n\nRigetti Computing is a pioneer in full-stack "
                        "quantum computing.\n")
-    cv = "Packaging engineer: wire bonding, flip chip, solder reflow, SPC, Python, SolidWorks"
-    assert cvtext.keyword_match(md, cv, company="Rigetti") == {
-        "in_cv": ["packaging", "flip chip", "solder", "SPC", "SolidWorks", "Python"],
-        "missing": ["process integration", "assembly", "MEMS", "metrology", "TCB", "SMT",
-                    "DOE", "GR&R", "JMP", "Google Docs"]}
+    assert not jd.unsafe_markdown(md)
+    plain = jd.unescape_markdown(md)
+    assert "\\" not in plain and "GR&R" in plain and "flip chip" in plain
 
 
 def test_lever_error_body():
@@ -258,9 +255,8 @@ def test_ashby_matches_the_job_by_id():
 ETCH_ID = "ddeb1ae2-7342-40ec-a223-dce512d7f1a3"
 
 
-def test_ashby_relevant_posting_and_keyword_match():
+def test_ashby_relevant_posting():
     """fab2's etch process posting (trimmed): real terms through the whole path."""
-    from apptracker import cvtext
     job = {"id": f"Fab2 (formerly Atomic Semi):{ETCH_ID}", "company": "Fab2 (formerly Atomic Semi)",
            "url": f"https://jobs.ashbyhq.com/Fab2/{ETCH_ID}"}
     out, _ = fetch(job, {ASHBY_URL: load("jd_ashby_board.json")})
@@ -269,10 +265,8 @@ def test_ashby_relevant_posting_and_keyword_match():
     assert "\n- Experience operating dry etch, thin film deposition, and lithography tools\n" in md
     assert md.endswith("- Familiarity with key metrology such as ellipsometry, profilometry, "
                        "SEM, etc\n")
-    cv = "Etching (RIE), thin-film deposition, photolithography and lithography; SEM imaging"
-    assert cvtext.keyword_match(md, cv, company="Fab2 (formerly Atomic Semi)") == {
-        "in_cv": ["etch", "thin film", "lithography", "SEM"],
-        "missing": ["process development", "metrology", "yield", "R&D", "Materials Science"]}
+    assert not jd.unsafe_markdown(md)
+    assert "R&D" in jd.unescape_markdown(md)
 
 
 def test_ashby_plain_fallback_and_missing_posting():
@@ -497,22 +491,35 @@ def test_markdown_escaping_and_links(raw, expected):
     assert not jd.unsafe_markdown(md)
 
 
-def test_code_keeps_angle_brackets_literally():
-    """Code is shown as text by any renderer: "<" stays raw there (MINOR 4)."""
+def test_code_with_markup_characters_becomes_escaped_text():
+    """Code holding "<", "[" or "]" is not kept as code: a renderer that loses
+    track of the fence would otherwise see live HTML (round 3, BLOCKING 1)."""
     md = jd.html_to_markdown("<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>")
-    assert md == "```\n<script>alert(1)</script>\n```\n"
+    assert md == "\\<script>alert(1)\\</script>\n"
     md = jd.html_to_markdown("<p>run <code>&lt;img src=x onerror=alert(1)&gt;</code> now</p>")
-    assert md == "run `<img src=x onerror=alert(1)>` now\n"
+    assert md == "run \\<img src=x onerror=alert(1)> now\n"
+    md = jd.html_to_markdown("<p>see <code>a[0]</code></p>")
+    assert md == "see a\\[0\\]\n"
     assert not jd.unsafe_markdown(md)
+
+
+def test_plain_code_stays_code():
+    assert jd.html_to_markdown("<p>run <code>make all</code> now</p>") == "run `make all` now\n"
+    md = jd.html_to_markdown("<pre><code>for i in range(3):\n    print(i)</code></pre>")
+    assert md == "```\nfor i in range(3):\n    print(i)\n```\n"
 
 
 def test_code_cannot_break_out_of_its_fence():
+    md = jd.html_to_markdown("<pre>```\nprint(1)\n````\nx</pre>")
+    assert md == "~~~~~\n```\nprint(1)\n````\nx\n~~~~~\n"        # "~" starts no line inside
+    md = jd.html_to_markdown("<pre>~~~\nx = 1\n</pre>")
+    assert md == "````\n~~~\nx = 1\n````\n"
+    md = jd.html_to_markdown("<pre>```\n~~~~\nx</pre>")              # both start lines
+    assert md == "`````\n```\n~~~~\nx\n`````\n"
+    md = jd.html_to_markdown("<p><code>a ``x`` b\ny</code></p>")
+    assert md == "``` a ``x`` b y ```\n"                              # one line, longer delimiter
     md = jd.html_to_markdown("<pre>```\n&lt;script&gt;alert(1)&lt;/script&gt;\n````\nx</pre>")
-    assert md == "`````\n```\n<script>alert(1)</script>\n````\nx\n`````\n"
-    assert not jd.unsafe_markdown(md)
-    md = jd.html_to_markdown("<p><code>a ``x`` b\n&lt;script&gt;y&lt;/script&gt;</code></p>")
-    assert "\n" not in md.strip()                          # inline code stays on one line
-    assert md.strip().startswith("```") and not jd.unsafe_markdown(md)
+    assert md == "\\`\\`\\`\n\\<script>alert(1)\\</script>\n\\`\\`\\`\\`\nx\n"
 
 
 def test_code_inside_table_and_list_stays_safe():
@@ -520,17 +527,32 @@ def test_code_inside_table_and_list_stays_safe():
                              "&lt;img onerror=1&gt;</pre></td></tr></table>"
                              "<ul><li>item<pre>&lt;b&gt;\nmore</pre></li></ul>")
     assert not jd.unsafe_markdown(md)
+    md = jd.html_to_markdown("<table><tr><td><code>x|y</code></td><td>[a]</td></tr></table>")
+    assert md == "|  |  |\n| --- | --- |\n| x\\|y | \\[a\\] |\n"   # code in a cell: text
+
+
+def test_list_item_starting_with_pre_keeps_its_formatting():
+    md = jd.html_to_markdown("<ul><li><pre>line1\nline2</pre></li><li>two</li></ul><p>after</p>")
+    assert md == "- ```\n  line1\n  line2\n  ```\n- two\n\nafter\n"
 
 
 def test_unsafe_markdown_detector():
-    assert jd.unsafe_markdown("a <b>")
-    assert jd.unsafe_markdown("![x](https://e.example/p.png)")
-    assert jd.unsafe_markdown("[x](javascript:alert(1))")
-    assert jd.unsafe_markdown("[x]: https://e.example")
-    assert jd.unsafe_markdown("[x] (https://ok.example)")         # unbalanced brackets
-    assert not jd.unsafe_markdown(r"a \<b> [ok](https://ok.example) `<i>`")
-    assert not jd.unsafe_markdown("```\n<script>\n```\n")
-    assert jd.unsafe_markdown("```\n<script>\n```\n<b>")
+    """Conservative: it does not follow fences or code spans, so anything that
+    would be HTML, an image, a reference definition or an unsafe link if the
+    renderer lost track of them counts."""
+    unsafe = jd.unsafe_markdown
+    assert unsafe("a <b>") and unsafe("a </b>") and unsafe("<!-- c -->") and unsafe("<?php")
+    assert unsafe("![x](https://e.example/p.png)")
+    assert unsafe("[x](javascript:alert(1))")
+    assert unsafe("[x](https://ok.example/a b)")                  # target must end with ")"
+    assert unsafe("[x]: https://e.example")
+    assert unsafe("```\n<script>\n```\n")                         # inside a fence too
+    assert unsafe("~~~\n<script>\n~~~\n")
+    assert unsafe("`<i>`")                                          # inside a code span too
+    assert unsafe(None) and unsafe(b"x")
+    assert not unsafe(r"a \<b> \![x\] [ok](https://ok.example) \\\<i> 3 < 4")
+    assert unsafe(r"a \\<b>")                                       # escaped backslash, live "<"
+    assert not unsafe("```\nprint(1)\n```\n")
 
 
 def test_fallback_to_escaped_plain_text(monkeypatch):
@@ -572,3 +594,100 @@ def test_empty_paragraphs_separate_bare_text_lines():
     md = jd.html_to_markdown('<p>Intro</p>Job Req Type: Experienced<p style="x">   </p>'
                              'Required Travel: Yes<p></p><p></p>Shift Type: Days')
     assert md == "Intro\n\nJob Req Type: Experienced\nRequired Travel: Yes\n\nShift Type: Days\n"
+
+
+# ---------------------------------------------------------------- round 3 (T2)
+
+# Reviewer reproducers: tilde fences and GFM table pipes used to let raw HTML through.
+REVIEW_HTML = [
+    ('<ul><li>~~~<pre>~~~\n&lt;img src=x onerror=alert(1)&gt;</pre></li></ul>',
+     "- \\~\\~\\~\n\n  \\~\\~\\~\n  \\<img src=x onerror=alert(1)>\n"),
+    ('<blockquote><p>~~~</p></blockquote><p>~~~</p>'
+     '<pre>~~~\n&lt;script&gt;alert(1)&lt;/script&gt;</pre>',
+     "> \\~\\~\\~\n\n\\~\\~\\~\n\n\\~\\~\\~\n\\<script>alert(1)\\</script>\n"),
+    ('<table><tr><th>Tool</th><th>Use</th></tr><tr><td>'
+     '<code>a|&lt;img src=x onerror=alert(1)&gt;</code></td><td>b</td></tr></table>',
+     "| Tool | Use |\n| --- | --- |\n| a\\|\\<img src=x onerror=alert(1)> | b |\n"),
+]
+
+# Markdown that a renderer turns into live HTML: the checker must say unsafe.
+REVIEW_PAGES = [
+    "para\n\n    ```\n<img src=x onerror=alert(1)>\n",
+    "a `b\nc` <img src=x onerror=alert(1)> `d`\n",
+    "- x\n\n  ```\n\n<img src=x onerror=alert(1)>\n",
+]
+
+
+@pytest.mark.parametrize("raw,expected", REVIEW_HTML)
+def test_tilde_fences_and_table_pipes_cannot_carry_html(raw, expected):
+    md = jd.html_to_markdown(raw)
+    assert md == expected
+    assert not jd.unsafe_markdown(md) and not LIVE_LT.search(md)
+
+
+@pytest.mark.parametrize("page", REVIEW_PAGES)
+def test_checker_does_not_trust_fences_or_code_spans(page):
+    assert jd.unsafe_markdown(page)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("<p>~~~~~~~~~~</p><p>Section</p>", "\\~" * 10 + "\n\nSection\n"),   # decorative line
+    ("<p>~~strike~~ and ~x~</p>", "\\~\\~strike\\~\\~ and \\~x\\~\n"),
+    ("<p>a | b</p>", "a \\| b\n"),
+    ("<p>Wow!</p>", "Wow!\n"),                                         # "!" alone: not escaped
+    ('<p>Wow!<a href="https://ok.example">x</a></p>', "Wow\\![x](https://ok.example)\n"),
+    ('<p>a!<img alt="[t](https://e.example/p.png)" src="x"></p>', "a!\\[t\\](https://e.example/p.png)\n"),
+])
+def test_tildes_pipes_and_bangs_are_text(raw, expected):
+    md = jd.html_to_markdown(raw)
+    assert md == expected and not jd.unsafe_markdown(md)
+
+
+def test_unescape_markdown_removes_the_new_escapes():
+    md = jd.html_to_markdown('<p>~~~ a | b Wow!<a href="https://ok.example">x</a></p>')
+    assert jd.unescape_markdown(md) == "~~~ a | b Wow![x](https://ok.example)\n"
+
+
+@pytest.mark.parametrize("raw", [
+    "<div>" * 200_000,                                     # 1 MB, never closed
+    "<div>" * 100_000 + "</div>" * 100_000,
+    ("<div>" * 1999 + "x" + "</div>" * 1999) * 50,          # just under MAX_SCAN_DEPTH
+])
+def test_deep_nesting_is_linear(raw):
+    import time
+    start = time.perf_counter()
+    md = jd.html_to_markdown(raw)
+    assert time.perf_counter() - start < 2.5
+    assert not jd.unsafe_markdown(md)
+
+
+def test_tag_depth():
+    assert jd.tag_depth("<p>a</p><p>b</p>") == 1
+    assert jd.tag_depth("<div><div><br><img src=x></div>") == 2     # void tags don't nest
+    assert jd.tag_depth("<b>" * 10) == 10                          # unclosed counts as open
+
+
+_ALLOWED_TAGS = {"p", "ul", "ol", "li", "pre", "code", "blockquote", "table", "thead", "tbody",
+                 "tr", "th", "td", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em", "a",
+                 "br", "hr", "s", "del"}
+
+
+@pytest.mark.parametrize("raw", [r for r, _ in REVIEW_HTML] + [
+    EVIL,
+    "<pre>```\nprint(1)\n````\nx</pre><pre>~~~\ny\n</pre>",
+    "<ul><li><pre>line1\nline2</pre></li><li>two</li></ul>",
+    '<p>Wow!<a href="https://ok.example">x</a> | ~~a~~</p>',
+])
+def test_rendered_with_html_enabled_gives_no_live_html(raw):
+    """Defence in depth, checked with a real CommonMark renderer when one is
+    installed (markdown-it-py is not a project dependency)."""
+    markdown_it = pytest.importorskip("markdown_it")
+    md = jd.html_to_markdown(raw)
+    out = markdown_it.MarkdownIt("commonmark", {"html": True}).enable(
+        ["table", "strikethrough"]).render(md)
+    for m in re.finditer(r"<(/?)([A-Za-z][A-Za-z0-9]*)([^>]*)>", out):
+        assert m.group(2).lower() in _ALLOWED_TAGS, (m.group(0), md)
+        if m.group(2).lower() == "a" and not m.group(1):
+            assert re.fullmatch(r' href="(https?://|mailto:)[^"]*"', m.group(3)), m.group(0)
+        else:
+            assert m.group(3).strip() in ("", 'class="language-"'), m.group(0)

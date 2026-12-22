@@ -90,7 +90,11 @@ and design decisions: README.md.
 - `apptracker/attention.py` — pure: needs_attention, posting_closed,
   repost_candidates, plan_marks_import (marks file format in its docstring),
   csv_rows, ics_text.
-- `apptracker/cvtext.py` — CV text + JD/CV keyword match (T2).
+- `apptracker/cvtext.py` — CV text extraction for the search index (T2):
+  bounded `extract_text`; `extract_text_with_timeout` runs it in a separate
+  process. No JD-CV keyword match (dropped 2026-12-22).
+- `scraper/jd.py` — `fetch_description(job)`: one posting's description per
+  platform as untrusted HTML + escaped Markdown (safety rules in its docstring).
 - `apptracker/api.py` — FastAPI app (`create_app(port=, token=, ...)`, T3):
   serves site/ with `window.TRACKER={token, apiBase}` injected (CSP nonce),
   jobs.json/closed.json/status.json read-only from `settings.jobs_dir()`, and

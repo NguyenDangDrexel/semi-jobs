@@ -74,6 +74,8 @@ TRASH_NAME_MAX = 80                 # trash/<folder name + time stamp>
 # tracker creates is <root>\trash\<TRASH_NAME_MAX>\<file name>, so the data
 # folder's own path must leave room for that with a file name of at least
 # MIN_FILE_NAME characters. File names are shortened to the room left.
+# Windows counts UTF-16 code units: a character outside the BMP ("\U0002070e",
+# most emoji) counts 2, so every path length here is measured with wlen().
 WIN_MAX_PATH = 259
 MIN_FILE_NAME = 40
 _REL_DIR_MAX = max(len(APPLICATIONS) + FOLDER_NAME_MAX, len(TRASH) + TRASH_NAME_MAX) + 3
@@ -230,8 +232,9 @@ def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None)
       inside them, and any folder that contains them (e.g. their parent:
       backups would zip the repo and its .venv);
     - any folder inside a git checkout (a .git in it or any ancestor);
-    - a path longer than MAX_DATA_FOLDER_LEN characters (Windows 260-character
-      path limit; see WIN_MAX_PATH).
+    - a path longer than MAX_DATA_FOLDER_LEN characters as Windows counts
+      them (UTF-16 units, see wlen; Windows 260-character path limit, see
+      WIN_MAX_PATH).
     """
     if path is None or not str(path).strip():
         raise DataFolderError("no data folder set")
@@ -247,9 +250,9 @@ def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None)
             raise DataFolderError(
                 f"data folder may not contain the repo ({code_root}); choose a folder "
                 f"outside it: {p}")
-    if len(str(p)) > MAX_DATA_FOLDER_LEN:
+    if wlen(str(p)) > MAX_DATA_FOLDER_LEN:
         raise DataFolderError(
-            f"data folder path is {len(str(p))} characters; Windows limits a full path to "
+            f"data folder path is {wlen(str(p))} characters; Windows limits a full path to "
             f"{WIN_MAX_PATH + 1} characters and the tracker needs up to "
             f"{WIN_MAX_PATH - MAX_DATA_FOLDER_LEN} characters inside the folder, so choose "
             f"a folder whose path is at most {MAX_DATA_FOLDER_LEN} characters: {p}")
@@ -263,6 +266,21 @@ def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None)
 
 
 # ---------------------------------------------------------------- names
+
+def wlen(text: str) -> int:
+    """Length as Windows counts it for the path limit (UTF-16 code units)."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _wcut(text: str, max_units: int) -> str:
+    """Longest prefix of text with wlen() <= max_units; never splits a character."""
+    used = 0
+    for i, ch in enumerate(text):
+        used += 2 if ord(ch) > 0xFFFF else 1
+        if used > max_units:
+            return text[:i]
+    return text
+
 
 _DROP_CATEGORIES = {"Cc", "Cf", "Cs", "Co", "Cn", "So", "Sk"}
 
@@ -285,7 +303,7 @@ def _slug(text: Any, max_len: int) -> str:
     s = "".join("-" if (c in _WIN_FORBIDDEN or c.isspace() or c in ".,;'`~!@#$%^&()[]{}=+")
                 else c for c in s)
     s = re.sub(r"-{2,}", "-", s).strip("-_")
-    s = s[:max_len].rstrip("-_. ")
+    s = _wcut(s, max_len).rstrip("-_. ")
     return s
 
 
@@ -304,13 +322,14 @@ def folder_name(day: date | str, company: Any, title: Any, short_id: str) -> str
     sid = re.sub(r"[^0-9a-zA-Z]", "", short_id)[:4] or "0000"
     budget = FOLDER_NAME_MAX - len(d) - len(sid) - 3
     comp = _slug(company, 16) or "unknown"
-    tit = _slug(title, max(8, budget - len(comp))) or "untitled"
+    tit = _slug(title, max(8, budget - wlen(comp))) or "untitled"
     return _avoid_reserved(f"{d}_{comp}_{tit}_{sid}")
 
 
 def _fit(stem: str, ext: str, max_len: int, max_bytes: int = FILE_NAME_MAX_BYTES) -> str:
-    """Shorten stem so stem+ext fits max_len characters and max_bytes UTF-8 bytes."""
-    stem = stem[: max(1, max_len - len(ext))]
+    """Shorten stem so stem+ext fits max_len characters (UTF-16 units, as Windows
+    counts them) and max_bytes UTF-8 bytes."""
+    stem = _wcut(stem, max(1, max_len - wlen(ext)))
     while len((stem + ext).encode("utf-8")) > max_bytes and len(stem) > 1:
         stem = stem[:-1]
     return stem.rstrip(" .") or "file"
@@ -319,7 +338,7 @@ def _fit(stem: str, ext: str, max_len: int, max_bytes: int = FILE_NAME_MAX_BYTES
 def safe_filename(name: Any, max_len: int = FILE_NAME_MAX) -> str:
     """A Windows/macOS-safe single path component that keeps the extension.
 
-    At most max_len characters and FILE_NAME_MAX_BYTES UTF-8 bytes.
+    At most max_len characters (UTF-16 units) and FILE_NAME_MAX_BYTES UTF-8 bytes.
     """
     s = _clean_text(Path(str(name or "").replace("\\", "/")).name)
     s = "".join("_" if (c in _WIN_FORBIDDEN or ord(c) < 32 or ord(c) == 127) else c for c in s)
@@ -329,7 +348,7 @@ def safe_filename(name: Any, max_len: int = FILE_NAME_MAX) -> str:
     stem, dot, ext = s.rpartition(".")
     if not dot or not stem:
         stem, ext = s, ""
-    ext = ("." + ext[:10]) if ext else ""
+    ext = ("." + _wcut(ext, 10)) if ext else ""
     return _avoid_reserved(_fit(stem, ext, max_len) + ext)
 
 
@@ -563,7 +582,7 @@ class Store:
                  repo_root: Path | None = None):
         self.root = check_data_folder(data_folder, repo_root=repo_root)
         # Longest file name that keeps every path under WIN_MAX_PATH (>= MIN_FILE_NAME).
-        self.file_name_max = min(FILE_NAME_MAX, WIN_MAX_PATH - len(str(self.root)) - _REL_DIR_MAX)
+        self.file_name_max = min(FILE_NAME_MAX, WIN_MAX_PATH - wlen(str(self.root)) - _REL_DIR_MAX)
         self.clock = clock
         self.statuses = tuple(statuses)
         self.applications_dir = self.root / APPLICATIONS
@@ -659,7 +678,8 @@ class Store:
             n = 2
             while folder.exists():
                 suffix = f"-{n}"
-                folder = self.applications_dir / (name[:FOLDER_NAME_MAX - len(suffix)] + suffix)
+                folder = self.applications_dir / (_wcut(name, FOLDER_NAME_MAX - len(suffix))
+                                                  + suffix)
                 n += 1
             folder.mkdir(parents=True)
             atomic_write_json(folder / RECORD_FILE, rec)
@@ -897,7 +917,7 @@ class Store:
         with self._lock:
             folder = self.folder_of(app_id)
             rec = self._read_record(folder)
-            bin_dir = self.trash_dir / f"{folder.name[:TRASH_NAME_MAX - 8]} - files"
+            bin_dir = self.trash_dir / f"{_wcut(folder.name, TRASH_NAME_MAX - 8)} - files"
             made = not bin_dir.exists()
             bin_dir.mkdir(parents=True, exist_ok=True)
             stem, ext = os.path.splitext(path.name)
@@ -951,12 +971,13 @@ class Store:
     def _unique_trash(self, name: str) -> Path:
         """trash/<name>, or '<name> (<time stamp>[-n])'; at most TRASH_NAME_MAX chars."""
         self.trash_dir.mkdir(parents=True, exist_ok=True)
-        target = self.trash_dir / name[:TRASH_NAME_MAX]
+        target = self.trash_dir / _wcut(name, TRASH_NAME_MAX)
         stamp = self.clock().strftime("%Y%m%d-%H%M%S")
         n = 1
         while target.exists():
             suffix = f" ({stamp})" if n == 1 else f" ({stamp}-{n})"
-            target = self.trash_dir / (name[:TRASH_NAME_MAX - len(suffix)].rstrip(" .") + suffix)
+            target = self.trash_dir / (_wcut(name, TRASH_NAME_MAX - len(suffix)).rstrip(" .")
+                                       + suffix)
             n += 1
         return target
 

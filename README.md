@@ -530,7 +530,8 @@ Decisions made while building, that change what you see:
   and paths longer than 131 characters. Windows limits full paths to 260
   characters unless long paths are enabled, and the tracker needs up to 128
   characters inside the folder (`trash\<folder>\<file>`); file names are
-  shortened to fit the room left.
+  shortened to fit the room left. Lengths are counted as Windows counts them
+  (UTF-16 units: a character such as "𠜎" counts 2).
 - **Delete and remove-file are one rename**, never copy + delete. If Word,
   Acrobat or OneDrive holds a file open, nothing changes and the tracker says
   to close the file and try again.
@@ -570,6 +571,13 @@ Decisions made while building, that change what you see:
   fails the save. Search does not cover CV text yet (`/api/search` has no
   `include_cv`): searching CVs is T6, to be asked about first. There is no
   JD-CV keyword match (dropped 2026-12-22).
+- **Job descriptions** (scraper/jd.py) are stored as Markdown meant for text
+  display or a renderer with HTML off. All JD text is backslash-escaped
+  (`\ ` [ ] < ~ |`, entities, `*`, `_`), links only for http(s)/mailto
+  targets, no images; code is kept as code only when it holds no `<`, `[`
+  or `]` and is not in a table cell. A conservative check that does not trust
+  fences or code spans falls back to escaped plain text, so even a renderer
+  with HTML on gets no live HTML. Search indexes the JD without the escapes.
 - **Unexpected errors** (e.g. a file OneDrive holds) are logged with their
   traceback in the tracker's terminal; the page gets a generic JSON 500
   (`code: internal`) with the usual security headers, never the exception

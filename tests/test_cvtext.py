@@ -1,50 +1,20 @@
-"""apptracker/cvtext.py: CV text extraction and the JD-CV keyword match
+"""apptracker/cvtext.py: CV text extraction for the search index
 (TRACKER_SPEC.md 5.2, 12). Only generated sample CVs; no real files."""
-import json
+import math
+import multiprocessing
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from apptracker import cvtext
-from scraper import jd
-
-FIX = Path(__file__).parent / "fixtures"
 
 CV_LINES = [
     "Jane Q. Sample - Thermal engineer",
     "Skills: Ansys Fluent, COMSOL, MATLAB, heat transfer, CFD, warpage simulation",
     "Lab: SEM imaging, wafer-level packaging, solder reflow",
 ]
-
-SAMPLE_JD = """## Thermal Engineer - Advanced Packaging (Boise, ID)
-
-**About Micron Technology**
-
-Micron Technology, Inc. is hiring in January 2027. Learn more on [LinkedIn](https://www.linkedin.com/company/micron).
-
-**Responsibilities:**
-
-- Run CFD simulations with Ansys Fluent and Ansys Icepak; build COMSOL Multiphysics models of heat transfer in 2.5D and 3D IC packages.
-- Characterize thermo-mechanical warpage and solder joints with SEM, FIB and TEM cross-sections.
-- Root Cause Analysis: lead 8D and FMEA reviews. Use JMP for SPC.
-- Work with OSAT partners in Taiwan and Singapore.
-
-**Qualifications:**
-
-- MS or PhD in Mechanical Engineering. Experience with LabVIEW or MATLAB a plus.
-- Our benefits package includes PTO and a 401K. Equal Opportunity Employer (EEO).
-
-QUALIFICATIONS AND REQUIREMENTS FOR THE ROLE
-"""
-
-EXPECTED = {
-    "in_cv": ["thermal", "packaging", "CFD", "heat transfer", "warpage", "solder",
-              "Ansys Fluent", "ANSYS", "COMSOL", "SEM", "MATLAB"],
-    "missing": ["multiphysics", "2.5D", "3D IC", "thermo-mechanical", "OSAT",
-                "Ansys Icepak", "Icepak", "FIB", "TEM", "FMEA", "JMP", "SPC", "LabVIEW"],
-}
-
 
 # ---------------------------------------------------------------- sample files
 
@@ -138,7 +108,7 @@ def test_unsupported_types_are_skipped_with_a_note(tmp_path, ext):
     path.write_bytes(b"{\\rtf1 hello}")
     text, note = cvtext.extract_text(path)
     assert text is None
-    assert note.startswith("can't read ") and note.endswith("keyword match skipped")
+    assert note.startswith("can't read ") and note.endswith(("files", "extension"))
     if ext:
         assert ext in note
 
@@ -152,7 +122,8 @@ def test_unsupported_types_are_skipped_with_a_note(tmp_path, ext):
 def test_broken_files_never_raise(tmp_path, name, data):
     (tmp_path / name).write_bytes(data)
     text, note = cvtext.extract_text(tmp_path / name)
-    assert text is None and "keyword match skipped" in note
+    assert text is None and note and "keyword" not in note
+    assert note.startswith(("could not read the", "the .docx is damaged")), note
 
 
 def test_pdf_without_text(tmp_path):
@@ -169,157 +140,17 @@ def test_encrypted_pdf(tmp_path):
     with open(tmp_path / "locked.pdf", "wb") as fh:
         writer.write(fh)
     text, note = cvtext.extract_text(tmp_path / "locked.pdf")
-    assert text is None and "keyword match skipped" in note
+    assert text is None and note in ("the PDF is password-protected", "the PDF is encrypted")
 
 
 def test_missing_file_and_bad_argument(tmp_path):
     assert cvtext.extract_text(tmp_path / "nope.pdf")[0] is None
+    assert cvtext.extract_text(tmp_path / "nope.pdf")[1] == "file not found"
     text, note = cvtext.extract_text(None)
-    assert text is None and "keyword match skipped" in note
+    assert text is None and note == "could not read the CV (TypeError)"
 
 
-# ---------------------------------------------------------------- keyword_match
-
-def test_sample_jd_and_pdf_cv(tmp_path):
-    cv, note = cvtext.extract_text(make_pdf(tmp_path / "cv.pdf", CV_LINES))
-    assert note == ""
-    assert cvtext.keyword_match(SAMPLE_JD, cv, company="Micron") == EXPECTED
-
-
-def test_sample_jd_and_docx_cv_same_result(tmp_path):
-    cv, _ = cvtext.extract_text(make_docx(tmp_path / "cv.docx", CV_LINES))
-    assert cvtext.keyword_match(SAMPLE_JD, cv, company="Micron") == EXPECTED
-
-
-def test_deterministic():
-    cv = "\n".join(CV_LINES)
-    runs = [cvtext.keyword_match(SAMPLE_JD, cv, company="Micron") for _ in range(3)]
-    assert runs[0] == runs[1] == runs[2]
-
-
-def test_noise_is_filtered():
-    result = cvtext.keyword_match(SAMPLE_JD, "nothing relevant", company="Micron")
-    chips = result["in_cv"] + result["missing"]
-    assert result["in_cv"] == []
-    for noise in ("Micron", "Micron Technology", "January", "LinkedIn", "Boise", "ID", "Taiwan",
-                  "Singapore", "PTO", "EEO", "MS", "PhD", "Equal Opportunity Employer",
-                  "Root Cause Analysis", "Responsibilities", "QUALIFICATIONS", "Run CFD",
-                  "Use JMP", "IC", "package", "Mechanical Engineering", "COMSOL Multiphysics"):
-        assert noise not in chips, noise
-
-
-def test_role_terms_case_insensitive_with_plural_and_hyphen():
-    jd_text = "Develop thin films and Thin-Film stacks for CMP and etch."
-    result = cvtext.keyword_match(jd_text, "Built thin film processes; cmp; Etching")
-    # "thin films"/"Thin-Film" share a stem: one chip; CV "Etching" satisfies "etch"
-    assert result == {"in_cv": ["thin films", "CMP", "etch"], "missing": []}
-
-
-def test_short_tool_acronyms_are_case_sensitive_in_cv():
-    jd_text = "You will use the FIB and SEM tools and Abaqus FEA."
-    assert cvtext.keyword_match(jd_text, "fib sem FEA") == {
-        "in_cv": ["FEA"], "missing": ["FIB", "SEM", "Abaqus FEA", "Abaqus"]}
-
-
-def test_company_initials_and_link_texts(tmp_path):
-    md = jd.html_to_markdown(json.loads((FIX / "jd_workday_detail.json").read_text(
-        encoding="utf-8"))["jobPostingInfo"]["jobDescription"])
-    result = cvtext.keyword_match(md, "SolidWorks, ANSYS, packaging, DOE", company="Analog Devices")
-    assert result == {"in_cv": ["packaging", "SolidWorks", "ANSYS", "DOE"],
-                      "missing": ["reliability", "yield", "OSAT", "assembly", "CAD", "PFMEA",
-                                  "SPC", "RCA"]}
-    # no ticker, link text or business unit ("...at the Intelligent Edge. ADI combines...")
-
-
-def test_custom_filters_file(tmp_path):
-    src = Path(cvtext.DEFAULT_FILTERS).read_text(encoding="utf-8")
-    custom = src.replace("include: [thermal,", "include: [zymurgy, thermal,", 1)
-    assert custom != src
-    path = tmp_path / "filters.yaml"
-    path.write_text(custom, encoding="utf-8")
-    result = cvtext.keyword_match("Zymurgy and thermal work.", "thermal", filters_path=path)
-    assert result == {"in_cv": ["thermal"], "missing": ["zymurgy"]}
-
-
-@pytest.mark.parametrize("jd_text,cv_text", [
-    (SAMPLE_JD, None), (SAMPLE_JD, ""), (SAMPLE_JD, "   "), (None, "cv"), ("", "cv"),
-])
-def test_no_cv_text_or_no_jd_gives_empty_lists(jd_text, cv_text):
-    assert cvtext.keyword_match(jd_text, cv_text) == {"in_cv": [], "missing": []}
-
-
-def test_bad_filters_path_never_raises(tmp_path):
-    assert cvtext.keyword_match(SAMPLE_JD, "cv", filters_path=tmp_path / "missing.yaml") == \
-        {"in_cv": [], "missing": []}
-
-
-def test_tool_terms_are_capped():
-    jd_text = ", ".join(f"Tool{chr(65 + i // 26)}{chr(65 + i % 26)}X" for i in range(80))
-    result = cvtext.keyword_match(jd_text, "cv")
-    assert len(result["missing"]) == cvtext.MAX_TOOL_TERMS
-    assert result["missing"][:2] == ["ToolAAX", "ToolABX"]
-
-
-def test_long_title_case_runs_are_not_phrases():
-    jd_text = "Join Our Amazing World Class Team Of Builders today, using Ansys Fluent."
-    assert cvtext.keyword_match(jd_text, "cv")["missing"] == ["Ansys Fluent", "ANSYS"]
-
-
-def test_live_noise_rules():
-    """Noise seen on live JDs (2026-12-22): shouted words, possessives, lower-case
-    hyphen parts, place names inside phrases."""
-    jd_text = ("MICRON CREATES value. Micron\u2019s People use PECVD and SIMS. "
-               "Hires from Mitsubishi Chemical-to engineers. Covered by the California Fair Chance Act "
-               "in the Bay Area. We use ANSYS and COMSOL.")
-    result = cvtext.keyword_match(jd_text, "cv", company="Micron")
-    assert result["missing"] == ["PECVD", "SIMS", "ANSYS", "COMSOL"]
-
-
-
-# ---------------------------------------------------------------- review fixes (T2)
-
-@pytest.mark.parametrize("jd_term,cv_text,hit", [
-    ("package", "IC packaging engineer", True),
-    ("package", "designed packages", True),
-    ("packaging", "package design", True),
-    ("assembly", "die assemblies and assembled modules", True),
-    ("etch", "dry etching", True),
-    ("metrology", "metrologist", True),
-    ("thin film", "thin-films lab", True),
-    ("yield", "yields", True),
-    ("GaN", "gang of four", False),            # 3-letter terms: only an "s" plural
-    ("GaN", "GaNs", True),
-    ("etch", "sketch", False),
-    ("reliability", "reliable", False),
-])
-def test_role_terms_match_forms_of_the_same_stem(jd_term, cv_text, hit):
-    result = cvtext.keyword_match(f"We need {jd_term} experience.", cv_text)
-    assert (result["in_cv"] != []) is hit, result
-
-
-def test_known_tools_any_case_and_spelling():
-    jd_text = ("Scripting in python or Matlab, C++ and C# a plus. Solid Works and minitab. "
-               "You excel at Excel. Use JMP.")
-    result = cvtext.keyword_match(jd_text, "PYTHON, matlab, SolidWorks, excel")
-    assert result == {"in_cv": ["Python", "MATLAB", "SolidWorks"],
-                      "missing": ["C++", "C#", "Minitab", "Excel", "JMP"]}
-
-
-def test_company_sentences_and_about_sections_give_no_phrases():
-    jd_text = ("**About Analog Devices**\n\nWe lead Precision Signal Chains everywhere.\n\n"
-               "**About the Role**\n\nRun Ansys Fluent models. ADI drives the Intelligent Edge "
-               "with SPC. Analog Devices builds Edge Computing Platforms.\n")
-    result = cvtext.keyword_match(jd_text, "cv", company="Analog Devices")
-    assert result["missing"] == ["Ansys Fluent", "ANSYS", "SPC"]
-
-
-def test_jd_backslash_escapes_are_removed_first():
-    md = jd.html_to_markdown("<p>Tools: <a href='https://x.example'>LinkedIn</a> a_b_c "
-                             "[SPC] COMSOL_Multiphysics and &lt;JMP&gt;</p>")
-    assert "\\[SPC\\]" in md and "\\<JMP>" in md and "a\\_b\\_c" in md
-    result = cvtext.keyword_match(md, "JMP")
-    assert result == {"in_cv": ["JMP"], "missing": ["multiphysics", "SPC", "COMSOL"]}
-
+# ---------------------------------------------------------------- bounds
 
 def test_text_is_capped(tmp_path, monkeypatch):
     monkeypatch.setattr(cvtext, "MAX_CHARS", 1000)
@@ -406,3 +237,53 @@ def test_extract_text_with_timeout_bad_input(tmp_path):
     assert cvtext.extract_text_with_timeout(tmp_path / "missing.pdf", seconds=60)[0] is None
     text, note = cvtext.extract_text_with_timeout(tmp_path / "cv.rtf", seconds=60)
     assert text is None and note.startswith("can't read .rtf")
+
+
+# ---------------------------------------------------------------- round 3 (T2)
+
+def _hanging_reader(path):
+    """Runs in the child process (importable as tests.test_cvtext._hanging_reader):
+    a reader that never finishes, like pypdf spinning on a hostile PDF."""
+    Path(path + ".started").write_text("x", encoding="utf-8")
+    time.sleep(300)
+    return "never", ""
+
+
+def _junk_reader(path):
+    return 42
+
+
+def test_extract_text_with_timeout_kills_a_hanging_reader(tmp_path):
+    path = tmp_path / "cv.txt"
+    path.write_text("Ansys Fluent", encoding="utf-8")
+    start = time.monotonic()
+    text, note = cvtext.extract_text_with_timeout(path, seconds=3, reader=_hanging_reader)
+    elapsed = time.monotonic() - start
+    assert (text, note) == (None, "reading the CV took longer than 3 s")
+    assert (tmp_path / "cv.txt.started").exists()       # the reader really ran, then hung
+    assert 3 <= elapsed < 3 + 10                         # timeout + process start/stop margin
+    assert not [p for p in multiprocessing.active_children() if p.name == "cvtext-extract"]
+
+
+def test_extract_text_with_timeout_rejects_junk_results(tmp_path):
+    text, note = cvtext.extract_text_with_timeout(tmp_path / "cv.txt", seconds=60,
+                                                  reader=_junk_reader)
+    assert (text, note) == (None, "the CV reader returned nothing usable")
+    assert not [p for p in multiprocessing.active_children() if p.name == "cvtext-extract"]
+
+
+@pytest.mark.parametrize("value,expected", [
+    (5, 5.0), ("2.5", 2.5), (-3, 0.0), (math.inf, cvtext.MAX_TIMEOUT), (1e9, cvtext.MAX_TIMEOUT),
+    (math.nan, cvtext.DEFAULT_TIMEOUT), ("soon", cvtext.DEFAULT_TIMEOUT),
+    (None, cvtext.DEFAULT_TIMEOUT), (10**400, cvtext.DEFAULT_TIMEOUT),
+])
+def test_timeout_values_are_sanitized(value, expected):
+    assert cvtext._timeout(value) == expected
+
+
+def test_no_keyword_match_left():
+    """Dropped 2026-12-22 (the user reads the JD and applies by hand)."""
+    for name in ("keyword_match", "KNOWN_TOOLS", "SKIPPED", "MAX_TOOL_TERMS"):
+        assert not hasattr(cvtext, name), name
+    assert "scraper.classify" not in Path(cvtext.__file__).read_text(encoding="utf-8")
+    assert set(cvtext.__all__) <= set(dir(cvtext))

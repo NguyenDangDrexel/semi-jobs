@@ -28,36 +28,50 @@ Careers-page HTML is never fetched.
 The returned `html` is the feed's original HTML and is UNTRUSTED: never insert
 it into a page.
 
-`markdown` guarantee (CommonMark semantics; tests/test_jd.py checks each point):
+`markdown` is meant to be shown as text or rendered as Markdown with HTML
+DISABLED; the tracker's own page builds the DOM with textContent and never
+interprets HTML. How it is made (tests/test_jd.py checks each point):
 1. Removed with their content: script, style, iframe, frame, object, embed,
    applet, noscript, template, form controls, svg, math, media, link/meta/base.
    Every attribute is dropped except a link's href.
-2. Outside code, all text from the JD is escaped: \ ` [ ] < become
-   \\ \` \[ \] \<, an "&" that starts an entity ("&lt;", "&#60;") becomes
-   \&, and * _ are escaped. So JD text can never form an HTML tag, comment,
-   autolink, link, image, reference definition, code span or entity.
+2. All text from the JD is escaped: \ ` [ ] < ~ | become \\ \` \[ \] \< \~ \|,
+   an "&" that starts an entity ("&lt;", "&#60;") becomes \&, * and _ are
+   escaped, and a "!" right before a link becomes \! (so it is no image).
+   JD text can therefore never form an HTML tag, comment, autolink,
+   link, image, reference definition, code span, fence, strikethrough or a
+   table cell break.
 3. The only links are those written by the converter, "[text](url)", with url
    accepted by safe_href(): http(s) with a host, or mailto, with no whitespace,
    control characters, quotes, backticks, backslashes, "(", ")", "[", "]",
    "<" or ">". Any other href (javascript:, data:, relative, malformed) is
    dropped and its text kept. There are no images: an <img> becomes its alt
    text, escaped.
-4. Code (<pre>, <code>, <kbd>, <samp>) is kept literally, "<" included, in a
-   fence longer than any backtick run inside it, or a one-line code span with a
-   longer delimiter; a renderer shows code as text, never as HTML.
-5. Safety net: the result is re-checked by unsafe_markdown(); anything that
-   fails, and any converter error (e.g. absurd nesting), falls back to the
-   JD's plain text with every special character escaped.
-So the Markdown is safe for a renderer with HTML disabled, and even with HTML
-enabled. For plain-text display or search use unescape_markdown(md).
+4. Code (<pre>, <code>, <kbd>, <samp>) is kept literally only when it holds
+   no "<", "[" or "]" and is not inside a table cell; otherwise it becomes
+   ordinary escaped text. Fences use a character that starts no line inside
+   and are longer than any backtick or tilde run in the code; inline code is
+   one line with a longer delimiter.
+5. Defence in depth: unsafe_markdown() re-checks the result without trying
+   to follow fences, lists, quotes or code: any "<" + letter, "/", "!" or "?"
+   that is not backslash-escaped, any image syntax "![", any reference
+   definition "]:" and any link "](" whose target fails safe_href() makes it
+   unsafe, wherever it is. An unsafe result, a converter error, or nesting
+   deeper than MAX_SCAN_DEPTH falls back to plain_markdown(): the JD's text
+   with every special character escaped (formatting lost; e.g. a list item
+   that starts with a <pre> may come out that way).
+With 5, the output also holds no live HTML for a renderer with HTML enabled
+(checked with markdown-it-py when it is installed). For plain-text display or
+search use unescape_markdown(md).
 """
 from __future__ import annotations
 
 import html as htmlmod
 import re
 import unicodedata
+import warnings
 from pathlib import Path
 from typing import Any
+from html.parser import HTMLParser
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from bs4 import BeautifulSoup, Tag
@@ -79,15 +93,26 @@ _DROP_TAGS = ("script", "style", "iframe", "frame", "frameset", "object", "embed
               "noscript", "template", "form", "input", "button", "select", "textarea",
               "link", "meta", "base", "svg", "math", "canvas", "audio", "video", "source",
               "track", "head", "title")
-MAX_DEPTH = 40                 # deeper tags are unwrapped (converter recursion)
+MAX_DEPTH = 40                 # deeper markup is flattened to text (converter recursion)
+MAX_SCAN_DEPTH = 2000          # deeper (by a cheap tag scan): straight to plain text
 MAX_HTML_CHARS = 1_000_000     # real JDs are < 100 kB
 MAX_HREF = 2000
 _SAFE_HREF_RE = re.compile(r"^(?:https?://|mailto:)[^\s\x00-\x1f\x7f-\x9f()<>\[\]\\\"'`]+$",
                            re.IGNORECASE)
-_MD_ESCAPE_RE = re.compile(r"([\\`\[\]<])")
+_MD_ESCAPE_RE = re.compile(r"([\\`\[\]<~|])")
 _ENTITY_RE = re.compile(r"&(?=#[0-9]{1,8};|#[xX][0-9A-Fa-f]{1,8};|[A-Za-z][A-Za-z0-9]{1,31};)")
 _UNESCAPE_RE = re.compile(r"\\([!-/:-@\[-`{-~])")
-_ESCAPED_RE = re.compile(r"\\.")
+# Not backslash-escaped: no backslash before it, or an even run of them.
+_UNESC = r"(?<!\\)(?:\\\\)*"
+_RAW_HTML_RE = re.compile(_UNESC + r"<[A-Za-z/!?]")
+_IMAGE_RE = re.compile(_UNESC + r"!\[")
+_BANG_LINK_RE = re.compile(r"(?<!\\)((?:\\\\)*)!\[")   # "Wow!" + "[link](...)"
+_REF_DEF_RE = re.compile(_UNESC + r"\]:")
+_LINK_TARGET_RE = re.compile(_UNESC + r"\]\(([^\s)]*)(.?)")
+_TAG_SCAN_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9:-]*)[^>]*?(/?)>")
+_VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                        "meta", "param", "source", "track", "wbr", "frame", "keygen"})
+_CODE_TAGS = ("pre", "code", "kbd", "samp")
 _SLUG_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 _BLANKS_RE = re.compile(r"\n{3,}")
@@ -208,26 +233,33 @@ def safe_href(href: Any) -> str | None:
 
 def escape_markdown_text(text: str) -> str:
     """Backslash-escape what could start HTML, a link, an image, a reference
-    definition, a code span or an entity in Markdown text (not code)."""
+    definition, a code span, a fence, strikethrough, a table cell break or an
+    entity in Markdown text (not code)."""
     text = _MD_ESCAPE_RE.sub(r"\\\1", text)
     return _ENTITY_RE.sub(r"\\&", text)
 
 
 def unescape_markdown(md: str) -> str:
-    """Drop backslash escapes, for plain-text use (search, keyword match). The
-    result is NOT safe Markdown any more."""
+    """Drop backslash escapes, for plain-text use (search, display as text).
+    The result is NOT safe Markdown any more."""
     return _UNESCAPE_RE.sub(r"\1", md or "")
 
 
 def sanitize_soup(soup: BeautifulSoup) -> BeautifulSoup:
     """Drop active content and every attribute except safe link targets;
-    flatten absurd nesting. In place."""
+    flatten deep nesting; demote risky code to text. In place."""
     for tag in soup.find_all(_DROP_TAGS):
         tag.decompose()
     _flatten_deep(soup, MAX_DEPTH)
     for img in soup.find_all("img"):
         alt = img.get("alt")
         img.replace_with(alt.strip() if isinstance(alt, str) else "")   # alt text only, escaped later
+    for code in soup.find_all(_CODE_TAGS):
+        if code.parent is None:
+            continue                       # inside code demoted already
+        text = code.get_text()
+        if re.search(r"[<\[\]]", text) or code.find_parent(["td", "th"]) is not None:
+            _demote_code(soup, code, text)
     for block in soup.find_all(["p", "div"]):
         if not block.get_text(strip=True) and not block.find("br"):
             # Workday separates bare text lines with empty <p>s; without this
@@ -248,20 +280,54 @@ def sanitize_soup(soup: BeautifulSoup) -> BeautifulSoup:
     return soup
 
 
+def _demote_code(soup: BeautifulSoup, code: Tag, text: str) -> None:
+    """Code that holds "<", "[" or "]", or sits in a table cell, becomes plain
+    (escaped) text; a <pre> keeps its line breaks."""
+    if code.name == "pre" and code.find_parent(["td", "th"]) is None:
+        para = soup.new_tag("p")
+        for i, line in enumerate(text.split("\n")):
+            if i:
+                para.append(soup.new_tag("br"))
+            para.append(line)
+        code.replace_with(para)
+    else:
+        code.replace_with(re.sub(r"\s+", " ", text))
+
+
 def _flatten_deep(soup: BeautifulSoup, max_depth: int) -> None:
-    """Unwrap every tag nested deeper than max_depth (its text stays), so the
-    recursive converter can never hit the recursion limit."""
-    deep = []
+    """Markup nested deeper than max_depth becomes the text of its ancestor at
+    that depth, so the recursive converter can't hit the recursion limit.
+    Linear: each such ancestor is cleared once."""
+    boundary = []
     stack = [(soup, 0)]
     while stack:
         node, depth = stack.pop()
         for child in node.children:
             if isinstance(child, Tag):
-                if depth + 1 > max_depth:
-                    deep.append(child)
-                stack.append((child, depth + 1))
-    for tag in deep:
-        tag.unwrap()
+                if depth + 1 >= max_depth:
+                    if child.find(True) is not None:
+                        boundary.append(child)
+                else:
+                    stack.append((child, depth + 1))
+    for tag in boundary:
+        text = tag.get_text(" ")
+        tag.clear()
+        tag.append(text)
+
+
+def tag_depth(raw_html: str) -> int:
+    """Upper bound of the element nesting depth, from one pass over the tags
+    (an unclosed tag counts as open, as html.parser builds it)."""
+    depth = deepest = 0
+    for m in _TAG_SCAN_RE.finditer(raw_html):
+        if m.group(2).lower() in _VOID_TAGS or m.group(3):
+            continue
+        if m.group(1):
+            depth = max(0, depth - 1)
+        else:
+            depth += 1
+            deepest = max(deepest, depth)
+    return deepest
 
 
 class _Converter(MarkdownConverter):
@@ -295,47 +361,87 @@ class _Converter(MarkdownConverter):
         text = (text or "").strip("\n")
         if not text.strip():
             return ""
-        longest = max((len(r) for r in re.findall(r"`+", text)), default=0)
-        fence = "`" * max(3, longest + 1)    # no line inside can close the fence
+        starts = {line.lstrip(" \t")[:1] for line in text.split("\n")}
+        char = "~" if "`" in starts and "~" not in starts else "`"
+        longest = max((len(r) for r in re.findall(r"`+|~+", text)), default=0)
+        fence = char * max(3, longest + 1)    # no line inside can close the fence
         return f"\n\n{fence}\n{text}\n{fence}\n\n"
 
 
 def html_to_markdown(raw_html: str) -> str:
-    """Untrusted HTML -> safe Markdown (the guarantee is in the module docstring)."""
+    """Untrusted HTML -> safe Markdown (how: see the module docstring)."""
     if not raw_html or not str(raw_html).strip():
         return ""
-    soup = BeautifulSoup(str(raw_html)[:MAX_HTML_CHARS], "html.parser")
+    raw = str(raw_html)[:MAX_HTML_CHARS]
+    if tag_depth(raw) <= MAX_SCAN_DEPTH:
+        try:
+            with warnings.catch_warnings():       # "looks like a URL/filename" notes
+                warnings.simplefilter("ignore")
+                soup = BeautifulSoup(raw, "html.parser")
+            sanitize_soup(soup)
+            md = finish_markdown(_Converter(heading_style="ATX", bullets="-", autolinks=False,
+                                            escape_misc=False, sub_symbol="", sup_symbol="",
+                                            strip=None).convert_soup(soup))
+            md = _BANG_LINK_RE.sub(r"\1\\![", md)   # text "[" is escaped: this "[" is a link
+            if not unsafe_markdown(md):
+                return md
+        except Exception:                 # RecursionError, odd markup: fall back below
+            pass
+    return plain_markdown(html_text(raw))
+
+
+_BLOCKS = frozenset({"p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table",
+                     "ul", "ol", "pre", "blockquote", "section", "article", "dt", "dd", "hr"})
+# Dropped with their content (the void ones in _DROP_TAGS have none).
+_SKIP_CONTENT = frozenset(t for t in _DROP_TAGS if t not in _VOID_TAGS
+                          and t not in ("input", "link", "meta", "base", "source", "track"))
+
+
+class _TextCollector(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in _SKIP_CONTENT:
+            self.skip += 1
+        elif tag in _BLOCKS:
+            self.parts.append("\n")
+        elif tag == "img" and not self.skip:
+            alt = dict(attrs).get("alt")
+            if alt:
+                self.parts.append(alt)
+
+    def handle_endtag(self, tag):
+        if tag in _SKIP_CONTENT:
+            self.skip = max(0, self.skip - 1)
+        elif tag in _BLOCKS:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def html_text(raw_html: str) -> str:
+    """The text of untrusted HTML without building a tree (linear; for the
+    fallback): dropped elements skipped, a line break around block elements."""
+    collector = _TextCollector()
     try:
-        sanitize_soup(soup)
-        md = finish_markdown(_Converter(heading_style="ATX", bullets="-", autolinks=False,
-                                        escape_misc=False, sub_symbol="", sup_symbol="",
-                                        strip=None).convert_soup(soup))
-        if not unsafe_markdown(md):
-            return md
-    except Exception:                     # RecursionError, odd markup: fall back below
-        pass
-    return plain_markdown(_soup_text(soup))
-
-
-_BLOCKS = ("p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table", "ul",
-           "ol", "pre", "blockquote", "section", "article", "dt", "dd")
-
-
-def _soup_text(soup: BeautifulSoup) -> str:
-    """Plain text with a line break after each block element."""
-    try:
-        for tag in soup.find_all(_BLOCKS):
-            tag.append("\n")
-        text = soup.get_text()
+        collector.feed(str(raw_html))
+        collector.close()
     except Exception:
-        text = soup.get_text("\n")
-    return "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.split("\n"))
+        pass
+    text = "".join(collector.parts)
+    return "\n".join(re.sub(r"[ \t\f\v]+", " ", line).strip() for line in text.split("\n"))
 
 
 def plain_markdown(text: str) -> str:
     """Plain text as Markdown with every special character escaped (fallback)."""
     text = _clean_text(text or "")
     text = escape_markdown_text(text).replace("*", r"\*").replace("_", r"\_")
+    text = text.replace("!", r"\!")
     return finish_markdown(text)
 
 
@@ -348,45 +454,19 @@ def finish_markdown(md: str) -> str:
 
 
 def unsafe_markdown(md: str) -> bool:
-    """Safety net for html_to_markdown: True if, outside code, the Markdown has
-    an unescaped "<", an image, a reference definition, or a link whose target
-    is not safe_href(). Mirrors CommonMark's fences and code spans."""
-    fence = None
-    for line in md.split("\n"):
-        stripped = re.sub(r"^(?:\s|>)*", "", line)
-        opener = re.match(r"(`{3,}|~{3,})", stripped)
-        if fence:
-            if opener and stripped.strip() == opener.group(1) and \
-                    opener.group(1)[0] == fence[0] and len(opener.group(1)) >= len(fence):
-                fence = None
-            continue
-        if opener and not (opener.group(1)[0] == "`" and "`" in stripped[len(opener.group(1)):]):
-            fence = opener.group(1)
-            continue
-        body = _ESCAPED_RE.sub("", _strip_code_spans(line))
-        if "<" in body or "![" in body or re.match(r"\s*\[[^\]]*\]:", body):
-            return True
-        targets = re.findall(r"\]\(([^)]*)\)", body)
-        if any(safe_href(t) != t for t in targets):
-            return True
-        if body.count("[") != len(targets) or body.count("]") != len(targets):
+    """Conservative check, independent of fences, lists, quotes and code: True
+    if anywhere in `md` there is a "<" + letter, "/", "!" or "?" that is not
+    backslash-escaped, an image "![", a reference definition "]:", or a link
+    "](" whose target fails safe_href() or is not followed by ")"."""
+    if not isinstance(md, str):
+        return True
+    if _RAW_HTML_RE.search(md) or _IMAGE_RE.search(md) or _REF_DEF_RE.search(md):
+        return True
+    for m in _LINK_TARGET_RE.finditer(md):
+        target, after = m.group(1), m.group(2)
+        if after != ")" or safe_href(target) != target:
             return True
     return False
-
-
-def _strip_code_spans(line: str) -> str:
-    """The line without inline code spans (a backtick run closed by an equal run)."""
-    out, i = [], 0
-    for m in re.finditer(r"(?<!\\)`+", line):
-        if m.start() < i:
-            continue
-        close = re.search(rf"(?<!`){m.group(0)}(?!`)", line[m.end():])
-        if not close:
-            continue
-        out.append(line[i:m.start()])
-        i = m.end() + close.end()
-    out.append(line[i:])
-    return "".join(out)
 
 
 def plain_to_html(text: str) -> str:
