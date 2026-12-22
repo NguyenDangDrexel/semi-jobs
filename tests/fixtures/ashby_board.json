@@ -1,0 +1,162 @@
+{
+  "jobs": [
+    {
+      "id": "f05e3218-5ec7-41d1-bc99-bb7014422229",
+      "title": "Mechanical / Thermal Intern",
+      "department": "Platform",
+      "team": "Platform",
+      "employmentType": "Intern",
+      "location": "San Jose",
+      "secondaryLocations": [],
+      "publishedAt": "2026-02-07T01:28:30.536+00:00",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "OnSite",
+      "address": {
+        "postalAddress": {
+          "addressRegion": "CA",
+          "addressCountry": "United States",
+          "addressLocality": "San Jose"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/Etched/f05e3218-5ec7-41d1-bc99-bb7014422229",
+      "applyUrl": "https://jobs.ashbyhq.com/Etched/f05e3218-5ec7-41d1-bc99-bb7014422229/application"
+    },
+    {
+      "id": "6f4df530-6d67-4df9-903c-645c20e84845",
+      "title": "Design Verification Engineer - Interface IP",
+      "department": "ASIC",
+      "team": "ASIC",
+      "employmentType": "FullTime",
+      "location": "Austin",
+      "secondaryLocations": [],
+      "publishedAt": "2026-04-16T02:28:44.778+00:00",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "OnSite",
+      "address": {
+        "postalAddress": {
+          "addressRegion": "Texas",
+          "addressCountry": "United States of America",
+          "addressLocality": "Austin"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/Etched/6f4df530-6d67-4df9-903c-645c20e84845",
+      "applyUrl": "https://jobs.ashbyhq.com/Etched/6f4df530-6d67-4df9-903c-645c20e84845/application"
+    },
+    {
+      "id": "d654a704-2c58-4ba6-9109-2c92aecb2503",
+      "title": "Applied Machine Learning Research Scientist",
+      "department": "Software Engineering ",
+      "team": "Cluster",
+      "employmentType": "FullTime",
+      "location": "Toronto, CAN",
+      "secondaryLocations": [
+        {
+          "location": "Sunnyvale, CA",
+          "address": {
+            "postalAddress": {
+              "addressRegion": "California ",
+              "addressCountry": "United States",
+              "addressLocality": "Sunnyvale "
+            }
+          }
+        }
+      ],
+      "publishedAt": "2026-03-05T22:03:05.014+00:00",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Hybrid",
+      "address": {
+        "postalAddress": {
+          "addressRegion": "Ontario ",
+          "addressCountry": "Canada",
+          "addressLocality": "Toronto "
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/cerebras/d654a704-2c58-4ba6-9109-2c92aecb2503",
+      "applyUrl": "https://jobs.ashbyhq.com/cerebras/d654a704-2c58-4ba6-9109-2c92aecb2503/application"
+    },
+    {
+      "id": "6e29f4f0-ef04-4507-8512-a007e1455cb0",
+      "title": "Datacenter Engineer - Norway ",
+      "department": "Datacenters",
+      "team": "Datacenters",
+      "employmentType": "FullTime",
+      "location": "Norway",
+      "secondaryLocations": [],
+      "publishedAt": "2026-12-16T18:41:37.281+00:00",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Hybrid",
+      "address": {
+        "postalAddress": {
+          "addressRegion": "Norway ",
+          "addressCountry": "Norway"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/cerebras/6e29f4f0-ef04-4507-8512-a007e1455cb0",
+      "applyUrl": "https://jobs.ashbyhq.com/cerebras/6e29f4f0-ef04-4507-8512-a007e1455cb0/application"
+    },
+    {
+      "id": "cb57dac6-84cc-4860-9732-39c60514a2ab",
+      "title": "ML Research Scientist - Inference ML",
+      "department": "Software Engineering ",
+      "team": "Inference Core",
+      "employmentType": "FullTime",
+      "location": "United States and Canada",
+      "secondaryLocations": [],
+      "publishedAt": "2026-10-02T23:45:55.090+00:00",
+      "isListed": true,
+      "isRemote": null,
+      "workplaceType": null,
+      "address": null,
+      "jobUrl": "https://jobs.ashbyhq.com/cerebras/cb57dac6-84cc-4860-9732-39c60514a2ab",
+      "applyUrl": "https://jobs.ashbyhq.com/cerebras/cb57dac6-84cc-4860-9732-39c60514a2ab/application"
+    },
+    {
+      "id": "8bce52ad-2934-4c74-a2aa-aced867f1c19",
+      "title": "Manufacturing Operations Program Manager (Taiwan)",
+      "department": "Production",
+      "team": "Production",
+      "employmentType": "FullTime",
+      "location": "Taoyuan",
+      "secondaryLocations": [],
+      "publishedAt": "2026-10-29T01:56:09.172+00:00",
+      "isListed": false,
+      "isRemote": null,
+      "workplaceType": null,
+      "address": {
+        "postalAddress": {
+          "addressRegion": "Taiwan",
+          "addressCountry": "Taiwan",
+          "addressLocality": "Taoyuan"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/Etched/8bce52ad-2934-4c74-a2aa-aced867f1c19",
+      "applyUrl": "https://jobs.ashbyhq.com/Etched/8bce52ad-2934-4c74-a2aa-aced867f1c19/application"
+    },
+    {
+      "title": "Materials Program Manager (NPI)",
+      "department": "Production",
+      "team": "Production",
+      "employmentType": "FullTime",
+      "location": "Taipei",
+      "secondaryLocations": [],
+      "publishedAt": "2026-12-08T07:40:52.457+00:00",
+      "isListed": true,
+      "isRemote": false,
+      "workplaceType": "OnSite",
+      "address": {
+        "postalAddress": {
+          "addressRegion": "Taiwan",
+          "addressCountry": "Taiwan",
+          "addressLocality": "Taipei"
+        }
+      },
+      "jobUrl": "https://jobs.ashbyhq.com/Etched/cb256b75-db93-4ca4-a415-e1272741170b",
+      "applyUrl": "https://jobs.ashbyhq.com/Etched/cb256b75-db93-4ca4-a415-e1272741170b/application"
+    }
+  ],
+  "apiVersion": "1"
+}

@@ -1,0 +1,114 @@
+{
+  "jobs": [
+    {
+      "absolute_url": "https://sambanova.ai/sambanova-available-positions/?gh_jid=6271183004",
+      "internal_job_id": 5244526004,
+      "location": {
+        "name": "Austin, Texas, United States; San Jose, California, United States"
+      },
+      "metadata": [
+        {
+          "id": 4038933004,
+          "name": "Employment Type",
+          "value": "Intern",
+          "value_type": "single_select"
+        },
+        {
+          "id": 11482143004,
+          "name": "Level",
+          "value": "IC1",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 6271183004,
+      "updated_at": "2026-11-25T11:32:08-05:00",
+      "requisition_id": "2761",
+      "title": "AI Performance Engineer Intern ",
+      "company_name": "SambaNova",
+      "first_published": "2026-11-25T11:32:08-05:00"
+    },
+    {
+      "absolute_url": "https://sambanova.ai/sambanova-available-positions/?gh_jid=6144556004",
+      "internal_job_id": 5200663004,
+      "location": {
+        "name": "Tokyo Prefecture, Japan"
+      },
+      "metadata": [
+        {
+          "id": 4038933004,
+          "name": "Employment Type",
+          "value": "Full-time",
+          "value_type": "single_select"
+        },
+        {
+          "id": 11482143004,
+          "name": "Level",
+          "value": "IC4",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 6144556004,
+      "updated_at": "2026-09-30T20:22:11-04:00",
+      "requisition_id": "2652",
+      "title": "Field & Partner Marketing Manager",
+      "company_name": "SambaNova",
+      "first_published": "2026-08-14T15:15:49-04:00"
+    },
+    {
+      "absolute_url": "https://sambanova.ai/sambanova-available-positions/?gh_jid=6282590004",
+      "internal_job_id": 5248115004,
+      "location": {
+        "name": "Remote - US"
+      },
+      "metadata": [
+        {
+          "id": 4038933004,
+          "name": "Employment Type",
+          "value": "Full-time",
+          "value_type": "single_select"
+        },
+        {
+          "id": 11482143004,
+          "name": "Level",
+          "value": "IC5",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 6282590004,
+      "updated_at": "2026-12-07T16:37:46-05:00",
+      "requisition_id": "2774",
+      "title": "Ecosystem Partnership Manager",
+      "company_name": "SambaNova",
+      "first_published": "2026-12-07T16:37:46-05:00"
+    },
+    {
+      "absolute_url": "https://sambanova.ai/sambanova-available-positions/?gh_jid=5719056004",
+      "internal_job_id": 5010710004,
+      "location": {
+        "name": "San Jose, California, United States"
+      },
+      "metadata": [
+        {
+          "id": 4038933004,
+          "name": "Employment Type",
+          "value": "Full-time",
+          "value_type": "single_select"
+        },
+        {
+          "id": 11482143004,
+          "name": "Level",
+          "value": "IC6",
+          "value_type": "single_select"
+        }
+      ],
+      "id": 5719056004,
+      "updated_at": "2026-09-30T20:22:11-04:00",
+      "requisition_id": "2568",
+      "title": "Compiler Architect",
+      "company_name": "SambaNova"
+    }
+  ],
+  "meta": {
+    "total": 4
+  }
+}

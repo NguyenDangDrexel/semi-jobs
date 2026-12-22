@@ -1,0 +1,45 @@
+{
+  "offset": 0,
+  "limit": 100,
+  "totalFound": 2,
+  "content": [
+    {
+      "id": "744000012345678",
+      "name": "MEMS Process Engineer",
+      "uuid": "1b2c3d4e-0000-4000-8000-000000000001",
+      "jobAdId": "1b2c3d4e-0000-4000-8000-0000000000a1",
+      "defaultJobAd": true,
+      "refNumber": "REF12345A",
+      "company": {"identifier": "ExampleCo", "name": "Example Co"},
+      "releasedDate": "2026-12-01T15:28:46.493Z",
+      "location": {"city": "Plymouth", "region": "MI", "country": "us", "remote": false},
+      "industry": {"id": "semiconductors", "label": "Semiconductors"},
+      "department": {"id": "1001", "label": "Engineering"},
+      "function": {"id": "engineering", "label": "Engineering"},
+      "typeOfEmployment": {"id": "permanent", "label": "Full-time"},
+      "experienceLevel": {"id": "associate", "label": "Associate"},
+      "customField": [],
+      "ref": "https://api.smartrecruiters.com/v1/companies/ExampleCo/postings/744000012345678",
+      "creator": {"name": "Recruiter"}
+    },
+    {
+      "id": "744000087654321",
+      "name": "Thermal Simulation Intern",
+      "uuid": "1b2c3d4e-0000-4000-8000-000000000002",
+      "jobAdId": "1b2c3d4e-0000-4000-8000-0000000000a2",
+      "defaultJobAd": true,
+      "refNumber": "REF67890B",
+      "company": {"identifier": "ExampleCo", "name": "Example Co"},
+      "releasedDate": "2026-11-20T08:00:00.000Z",
+      "location": {"city": "Reutlingen", "region": "BW", "country": "de", "remote": false},
+      "industry": {"id": "semiconductors", "label": "Semiconductors"},
+      "department": {"id": "1002", "label": "Research"},
+      "function": {"id": "research", "label": "Research"},
+      "typeOfEmployment": {"id": "intern", "label": "Intern"},
+      "experienceLevel": {"id": "internship", "label": "Internship"},
+      "customField": [],
+      "ref": "https://api.smartrecruiters.com/v1/companies/ExampleCo/postings/744000087654321",
+      "creator": {"name": "Recruiter"}
+    }
+  ]
+}
