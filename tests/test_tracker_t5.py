@@ -495,3 +495,137 @@ def test_readme_holds_no_personal_paths():
     text = README.read_text(encoding="utf-8")
     assert "C:\\Users\\" not in text and "/Users/" not in text
     assert not re.search(r"[\w.+-]+@[\w-]+\.[a-z]{2,}", _section(text, "\n## Tracker"))
+
+
+# ---------------------------------------------------------------- settings validation
+
+BAD_PAGES_URLS = [
+    "https://user:pw@evil.example/",
+    "https://nguyendangdrexel.github.io@evil.example/",
+    "https://evil.example\\@good.github.io/",
+    "https://evil.example\\good.github.io/",
+    "https://:pw@evil.example/",
+    "http://nguyendangdrexel.github.io/semi-jobs/",
+    "javascript:alert(1)",
+    "https://good.github.io/semi-jobs/?x=1",
+    "https://good.github.io/semi-jobs/#top",
+    "https://good.github.io/semi jobs/",
+    "https://good.github.io/\tsemi-jobs/",
+    "https://good.github.io/semi-jobs/\x00",
+    "https://good.github.io/semi\x7f/",
+    "https://good.github.io/a'b/",
+    "https://good.github.io/a\"b/",
+    "https://good.github.io:99999/",
+    "https://good.github.io:x/",
+    "https:///good.github.io/",
+    "https://localhost/",
+    "https://bad_host.example/",
+    "https://a..b/",
+    "https://-a.example/",
+    "https://good.github.io/" + "a" * 2000,
+]
+
+
+@pytest.mark.parametrize("url", BAD_PAGES_URLS)
+def test_pages_url_rejects_credentials_tricks_and_odd_characters(url):
+    with pytest.raises(st.SettingsError):
+        st.clean_pages_url(url)
+    assert st.pages_origin(url) is None
+
+
+@pytest.mark.parametrize("url, clean, origin", [
+    ("https://nguyendangdrexel.github.io/semi-jobs/",
+     "https://nguyendangdrexel.github.io/semi-jobs/", "https://nguyendangdrexel.github.io"),
+    ("  HTTPS://Example.GitHub.io/semi-jobs  ", "https://example.github.io/semi-jobs/",
+     "https://example.github.io"),
+    ("https://example.github.io", "https://example.github.io/", "https://example.github.io"),
+    ("https://example.github.io:443/x", "https://example.github.io/x/",
+     "https://example.github.io"),
+    ("https://example.org:8443/a/b%20c/", "https://example.org:8443/a/b%20c/",
+     "https://example.org:8443"),
+    ("", "", None),
+])
+def test_pages_url_is_normalised(url, clean, origin):
+    assert st.clean_pages_url(url) == clean
+    assert st.pages_origin(url) == origin
+
+
+def _csp(client) -> str:
+    r = client.get("/")
+    assert r.status_code == 200
+    return r.headers["content-security-policy"]
+
+
+def _connect_src(csp: str) -> list[str]:
+    part = next(p for p in csp.split(";") if p.strip().startswith("connect-src"))
+    return part.split()[1:]
+
+
+@pytest.mark.parametrize("url", BAD_PAGES_URLS[:3])
+def test_api_refuses_a_tricky_pages_url_and_the_csp_stays_clean(client, env, url):
+    before = (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8")
+    csp_before = _csp(client)
+    for method in (client.put, client.post):
+        r = method("/api/settings", json={"pages_url": url})
+        assert r.status_code == 400, r.text
+    assert (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8") == before
+    assert _connect_src(_csp(client)) == _connect_src(csp_before)
+    assert "evil" not in csp_before and "@" not in csp_before
+
+
+def test_csp_uses_only_the_normalised_origin(make_client, env):
+    env.write_settings(pages_url="https://Example.GitHub.io:443/semi-jobs/")
+    assert _connect_src(_csp(make_client())) == ["'self'", "https://example.github.io"]
+
+
+def test_csp_ignores_a_stale_bad_pages_url_in_the_settings_file(make_client, env):
+    env.write_settings(pages_url="https://user:pw@evil.example/")
+    c = make_client()
+    assert _connect_src(_csp(c)) == ["'self'"]       # fails closed: no extra origin
+    assert c.get("/api/setup-state").json()["configured"] is False   # and says why
+
+
+def test_statuses_reject_control_characters_and_too_many(client, env, tmp_path):
+    base = list(storage.STATUSES)
+    for bad in (base + ["On\x00hold"], base + ["Tab\there"], base + ["Bell\x07"],
+                base + ["Del\x7f"], base + [f"S{i}" for i in range(51 - len(base))]):
+        r = client.put("/api/settings", json={"statuses": bad})
+        assert r.status_code == 400, bad
+    fifty = base + [f"S{i}" for i in range(50 - len(base))]
+    assert len(fifty) == 50
+    r = client.put("/api/settings", json={"statuses": fifty})
+    assert r.status_code == 200 and r.json()["settings"]["statuses"] == fifty
+    s = st.Settings(data_folder=str(tmp_path / "d"), statuses=["Saved", "Applied", "A\x1fB"])
+    with pytest.raises(st.SettingsError, match="control"):
+        st.validate(s)
+
+
+def _deny(monkeypatch, method: str, target: Path) -> None:
+    real = getattr(Path, method)
+
+    def denied(self, *a, **kw):
+        if os.path.normcase(str(self)) == os.path.normcase(str(target)):
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, method, denied)
+
+
+@pytest.mark.parametrize("method, exists", [("exists", False), ("exists", True),
+                                            ("is_dir", True)])
+def test_settings_refuse_a_new_folder_that_cannot_be_read(client, env, tmp_path, monkeypatch,
+                                                          method, exists):
+    create(client)
+    new = tmp_path / "Locked" / "JobApplications"
+    new.parent.mkdir()
+    if exists:
+        new.mkdir()
+    before = (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8")
+    _deny(monkeypatch, method, new.resolve())
+    r = client.put("/api/settings", json={"data_folder": str(new)})
+    monkeypatch.undo()
+    assert r.status_code == 400, r.text
+    body = r.json()
+    assert body["code"] == "invalid" and "not changed" in body["error"]
+    assert (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8") == before
+    assert not (new / "applications").exists()
+    assert len(client.get("/api/applications").json()["applications"]) == 1

@@ -33,6 +33,14 @@ PAGES_URL = "https://nguyendangdrexel.github.io/semi-jobs/"
 DEFAULT_STALE_DAYS = 21
 ENV_HOME = "APPTRACKER_HOME"
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
+MAX_STATUSES = 50                 # same limits as the page's parseStatuses (tracker.js)
+STATUS_MAX_LEN = 40
+PAGES_URL_MAX_LEN = 2000
+# A DNS name: dot-separated labels of letters, digits and inner hyphens (IDNs as xn--).
+_HOST_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+                      r"(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+_URL_PATH_RE = re.compile(r"^[A-Za-z0-9._~%/-]*$")
 
 
 class SettingsError(TrackerError):
@@ -90,6 +98,63 @@ def defaults() -> Settings:
     return Settings(data_folder=str(default_data_folder()))
 
 
+def clean_pages_url(value: Any) -> str:
+    """The published-site URL, normalised to https://host[:port]/path/; "" when empty.
+
+    Raises SettingsError unless it is a plain https URL: no user name or
+    password, no backslash, whitespace or control characters, a DNS host name
+    that parses, an optional valid port, a path of ordinary URL characters,
+    and no query or fragment. The result is rebuilt from the parsed parts, so
+    nothing the parser ignored can survive into the CSP or a fetch.
+    """
+    from urllib.parse import urlsplit
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise SettingsError("Pages URL must be text")
+    url = value.strip()
+    if not url:
+        return ""
+    bad = "Pages URL must be a plain https:// address, like " + PAGES_URL
+    if len(url) > PAGES_URL_MAX_LEN or "\\" in url or _CTRL_RE.search(url) \
+            or any(ch.isspace() for ch in url):
+        raise SettingsError(bad)
+    if "?" in url or "#" in url:
+        raise SettingsError("Pages URL cannot have a query (?) or fragment (#)")
+    try:
+        p = urlsplit(url)
+        port = p.port                              # ValueError if not a valid port
+    except ValueError:
+        raise SettingsError(bad) from None
+    if p.scheme.lower() != "https":
+        raise SettingsError("Pages URL must be an https:// address")
+    if "@" in p.netloc or p.username is not None or p.password is not None:
+        raise SettingsError("Pages URL cannot contain a user name or password")
+    host = (p.hostname or "").rstrip(".")
+    if not _HOST_RE.match(host) or not url.lower().startswith("https://"):
+        raise SettingsError(bad)
+    if port is not None and not 1 <= port <= 65535:
+        raise SettingsError(bad)
+    path = p.path or "/"
+    if not path.startswith("/") or not _URL_PATH_RE.match(path):
+        raise SettingsError(bad)
+    if not path.endswith("/"):
+        path += "/"
+    netloc = host if port in (None, 443) else f"{host}:{port}"
+    return f"https://{netloc}{path}"
+
+
+def pages_origin(value: Any) -> str | None:
+    """https://host[:port] of a Pages URL that passes clean_pages_url, else None."""
+    try:
+        url = clean_pages_url(value)
+    except SettingsError:
+        return None
+    if not url:
+        return None
+    return url[:url.index("/", len("https://"))]
+
+
 def validate(s: Settings, *, repo_root: Path | None = None) -> Settings:
     """Raise SettingsError for a bad value; returns a cleaned copy."""
     try:
@@ -97,19 +162,18 @@ def validate(s: Settings, *, repo_root: Path | None = None) -> Settings:
     except DataFolderError as e:
         raise SettingsError(str(e)) from None
 
-    url = (s.pages_url or "").strip()
-    if url:
-        if not re.match(r"^https://[^\s/]+\.[^\s/]+(/\S*)?$", url):
-            raise SettingsError("Pages URL must be an https:// address")
-        if not url.endswith("/"):
-            url += "/"
+    url = clean_pages_url(s.pages_url)
 
     if not isinstance(s.statuses, list) or not s.statuses:
         raise SettingsError("statuses must be a non-empty list")
+    if len(s.statuses) > MAX_STATUSES:
+        raise SettingsError(f"at most {MAX_STATUSES} statuses")
     statuses = []
     for st in s.statuses:
-        if not isinstance(st, str) or not st.strip() or len(st.strip()) > 40:
+        if not isinstance(st, str) or not st.strip() or len(st.strip()) > STATUS_MAX_LEN:
             raise SettingsError(f"bad status name {st!r}")
+        if _CTRL_RE.search(st.strip()):
+            raise SettingsError("status names cannot hold control characters")
         if st.strip() in statuses:
             raise SettingsError(f"duplicate status {st.strip()!r}")
         statuses.append(st.strip())

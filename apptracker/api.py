@@ -1457,10 +1457,17 @@ class Tracker:
                 new.data_folder = self.override
             for k, v in data.items():
                 setattr(new, k, v)
-            clean = st.validate(new)
+            try:
+                clean = st.validate(new)
+                if "data_folder" in data:
+                    folder = Path(clean.data_folder)
+                    missing = not folder.exists() and not folder.parent.is_dir()
+            except OSError as e:
+                # e.g. access denied on the new folder: refuse, never a 500.
+                raise ApiError(400, f"cannot read that data folder, so the settings were not "
+                                    f"changed: {e}", code="invalid") from None
             if "data_folder" in data:
-                folder = Path(clean.data_folder)
-                if not folder.exists() and not folder.parent.is_dir():
+                if missing:
                     raise ApiError(400, f"the folder above {folder.name!r} does not exist: "
                                         f"{folder.parent}")
                 self._check_move(folder)
@@ -1537,11 +1544,11 @@ class Tracker:
 
     def page_csp(self, nonce: str) -> str:
         connect = ["'self'"]
-        url = safe_url(self.settings.pages_url)
-        if url:
-            from urllib.parse import urlsplit
-            p = urlsplit(url)
-            connect.append(f"{p.scheme}://{p.netloc}")
+        # Only a normalised https://host[:port], never the raw setting (a stale
+        # settings file could hold user:pw@, a backslash or a quote).
+        origin = st.pages_origin(self.settings.pages_url)
+        if origin:
+            connect.append(origin)
         return ("default-src 'self'; "
                 f"script-src 'self' 'nonce-{nonce}'; "
                 "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
