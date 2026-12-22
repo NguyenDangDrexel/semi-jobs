@@ -1,4 +1,9 @@
-"""Checks on .github/workflows/update.yml (SCRAPER_SPEC.md section 11). Offline."""
+"""Checks on .github/workflows/update.yml. Offline.
+
+The daily scrape runs on the owner's laptop (scripts/daily_update.ps1); the
+workflow only tests and deploys, on push to main (including the laptop's
+`data: YYYY-MM-DD` commits) and on manual dispatch.
+"""
 from __future__ import annotations
 
 import re
@@ -41,19 +46,25 @@ def uses(job: dict) -> dict[str, str]:
     return out
 
 
-def test_triggers(wf):
+def all_runs(wf: dict) -> str:
+    return "\n".join(str(s.get("run", "")) for job in wf["jobs"].values() for s in steps(job))
+
+
+def test_triggers_push_and_manual_only(wf):
     on = triggers(wf)
-    assert on["schedule"] == [{"cron": "17 11 * * *"}]
-    assert "workflow_dispatch" in on
+    assert set(on) == {"push", "workflow_dispatch"}
+    assert "schedule" not in on          # the laptop schedules the scrape
     assert on["push"]["branches"] == ["main"]
+    assert "paths" not in on["push"] and "paths-ignore" not in on["push"]
 
 
 def test_permissions_and_concurrency(wf):
-    assert wf["permissions"] == {"contents": "write", "pages": "write", "id-token": "write"}
+    # Nothing is pushed from the workflow any more: read-only contents.
+    assert wf["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
     assert wf["concurrency"]["group"]
     assert wf["concurrency"]["cancel-in-progress"] is False
     # queue: max keeps every pending run; the default (single) lets a newer
-    # pending run cancel an older one, which could drop a scheduled scrape.
+    # pending run cancel an older one.
     assert wf["concurrency"]["queue"] == "max"
     assert wf["jobs"]["build"]["timeout-minutes"] == 30
 
@@ -70,8 +81,7 @@ def test_official_actions_pinned_to_a_major(wf):
 def test_build_steps_in_order(wf):
     build = wf["jobs"]["build"]
     names = [str(s.get("name", "")) for s in steps(build)]
-    order = ["Check out", "Set up Python", "Install", "tests", "Scrape", "Commit",
-             "Restore", "Configure Pages", "Upload"]
+    order = ["Check out", "Set up Python", "Install", "tests", "Configure Pages", "Upload"]
     idx = [next(i for i, n in enumerate(names) if part.lower() in n.lower()) for part in order]
     assert idx == sorted(idx), names
 
@@ -82,78 +92,36 @@ def test_build_steps_in_order(wf):
     assert "pytest" in step(build, "tests")["run"]
     assert step(build, "Upload")["with"]["path"] == "site"
 
-
-def test_scrape_not_on_push_and_failure_does_not_block_deploy(wf):
-    build = wf["jobs"]["build"]
-    scrape = step(build, "Scrape")
-    assert scrape["run"].strip() == "python -m scraper"
-    assert "github.event_name != 'push'" in scrape["if"]
-    assert scrape["continue-on-error"] is True
-    assert scrape["timeout-minutes"] < build["timeout-minutes"]
-    assert build["outputs"]["scrape"] == "${{ steps.scrape.outcome }}"
-
-    commit = step(build, "Commit")
-    assert "steps.scrape.outcome == 'success'" in commit["if"]
-    assert "github.event_name != 'push'" in commit["if"]
-
     deploy = wf["jobs"]["deploy"]
     assert deploy["needs"] == "build"
     assert deploy["environment"]["name"] == "github-pages"
-    report = step(deploy, "failed scrape")
-    assert "needs.build.outputs.scrape == 'failure'" in report["if"]
-    assert "exit 1" in report["run"]
+
+
+def test_never_scrapes_or_pushes(wf):
+    assert set(wf["jobs"]) == {"build", "deploy"}   # no keepalive job
+    runs = all_runs(wf)
+    assert "python -m scraper" not in runs
+    assert "git push" not in runs and "git commit" not in runs
+    for job in wf["jobs"].values():
+        for s in steps(job):
+            assert "scrape" not in str(s.get("name", "")).lower(), s
+
+
+def test_data_commits_deploy(wf):
+    # The laptop's "data: YYYY-MM-DD" pushes must deploy: no job or step may
+    # skip them (the old loop guard on the commit message is gone).
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "head_commit" not in text
+    for job in wf["jobs"].values():
+        assert "if" not in job, job
+        for s in steps(job):
+            assert "if" not in s, s
 
 
 def test_checkout_takes_branch_tip(wf):
-    # A run queued behind a scrape must see that run's data commit.
+    # A run that waited in the queue must deploy the newest data commit.
     checkout = step(wf["jobs"]["build"], "Check out")
     assert checkout["with"]["ref"] == "${{ github.ref }}"
-
-
-def test_failed_scrape_restores_committed_data(wf):
-    build = wf["jobs"]["build"]
-    restore = step(build, "Restore")
-    assert restore["if"] == "steps.scrape.outcome == 'failure'"
-    assert 'git checkout -- "$d"' in restore["run"]
-    assert "for d in site/data state" in restore["run"]
-    assert "git clean -fdq site/data state" in restore["run"]
-
-
-def test_commit_step(wf):
-    run = step(wf["jobs"]["build"], "Commit")["run"]
-    assert 'user.name "github-actions[bot]"' in run
-    assert "41898282+github-actions[bot]@users.noreply.github.com" in run
-    assert "git add -A site/data state" in run
-    assert "git diff --cached --quiet" in run          # commit only if changed
-    assert 'git commit -m "data: $(date -u +%Y-%m-%d)"' in run
-    assert "git push" in run
-    # no fetch/rebase after the last failed push attempt
-    loop = run[run.index("for attempt in 1 2 3"):]
-    assert loop.index('if [ "$attempt" -eq 3 ]') < loop.index("git fetch")
-
-
-def test_bot_data_commits_do_not_retrigger(wf):
-    cond = " ".join(wf["jobs"]["build"]["if"].split())
-    assert "github.event_name != 'push'" in cond
-    assert "startsWith(github.event.head_commit.message, 'data: ')" in cond
-
-
-def test_env_passes_repo_url_to_user_agent(wf):
-    env = wf["jobs"]["build"]["env"]
-    assert env["SEMI_JOBS_REPO_URL"] == "${{ github.server_url }}/${{ github.repository }}"
-    assert "SEMI_JOBS_SITE_URL" in env
-    # the names must match what the scraper reads
-    assert "SEMI_JOBS_REPO_URL" in (ROOT / "scraper" / "http.py").read_text(encoding="utf-8")
-    assert "SEMI_JOBS_SITE_URL" in (ROOT / "scraper" / "export.py").read_text(encoding="utf-8")
-
-
-def test_keepalive_only_on_schedule_and_least_privilege(wf):
-    job = wf["jobs"]["keepalive"]
-    assert job["if"] == "github.event_name == 'schedule'"
-    assert job["permissions"] == {"actions": "write"}
-    s = steps(job)[0]
-    assert s["continue-on-error"] is True
-    assert "actions/workflows/update.yml/enable" in s["run"]
 
 
 def test_no_secrets_used():

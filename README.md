@@ -14,8 +14,11 @@ kept and tagged **General engineering**.
 A Python scraper reads the public job feeds behind each company's own careers
 site, keeps the US postings whose title matches the keywords, and writes JSON
 files. A static page (plain HTML/CSS/JS, no build step) shows them with
-filters. GitHub Actions runs the scraper once a day and publishes the site with
-GitHub Pages at `https://<user>.github.io/semi-jobs/`.
+filters. The owner's laptop runs the scraper once a day (a Windows Scheduled
+Task) and pushes the new data; GitHub Actions then tests and publishes the
+site with GitHub Pages. The site stays public at
+https://nguyendangdrexel.github.io/semi-jobs/. Why the scrape is not on
+GitHub: see [Daily update on the laptop](#daily-update-on-the-laptop).
 
 ## Sources and ground rules
 
@@ -77,13 +80,16 @@ Notes:
   browsers block the page from loading `data/*.json`. Use the `http.server`
   command above.
 - A local full run rewrites `site/data/` and `state/`, which the daily
-  workflow also commits. To avoid merge conflicts, `git pull` first, and
-  throw away local data you do not want to push with
-  `git restore site/data state`.
+  laptop update commits. To publish a refresh, run
+  `scripts\daily_update.ps1` instead of a bare `python -m scraper` (see
+  [Triggering a refresh](#triggering-a-refresh)). Data from a bare run that
+  you do not want to push: `git restore site/data state`. The daily update
+  throws away uncommitted changes in those two folders before it starts
+  anyway (it rewrites them).
 - Optional environment variables: `SEMI_JOBS_REPO_URL` (the repo URL in the
-  User-Agent; the workflow sets it) and `SEMI_JOBS_SITE_URL` (the site link in
-  `feed.xml`; default `https://<owner>.github.io/<repo>/` derived from the repo
-  URL).
+  User-Agent) and `SEMI_JOBS_SITE_URL` (the site link in `feed.xml`; default
+  `https://<owner>.github.io/<repo>/` derived from the repo URL).
+  `scripts\daily_update.ps1` sets both.
 
 ## Adding or removing a company
 
@@ -172,7 +178,8 @@ number).
 | `location.*` | US filter: US markers, state codes and names, non-US countries, regions and cities, `us_cities` (city → state) |
 
 Every run classifies every listed posting again, so a change applies on the
-next run (`python -m scraper` locally, or a manual workflow run). Postings
+next run (`python -m scraper` to try it locally; `scripts\daily_update.ps1`
+or the next daily run to publish it). Postings
 that start matching get `first_seen` = that day; when their platform gives no
 posted date they show as New for a week. After editing, run
 `python -m pytest -q tests/test_classify.py`; the title and location tables
@@ -180,16 +187,32 @@ from the spec are tests there.
 
 ## Triggering a refresh
 
-- **Daily:** the workflow runs at 11:17 UTC (about 6–7 AM US Eastern).
-- **By hand:** on GitHub, **Actions → update → Run workflow** (branch `main`).
-  It runs the tests, scrapes, commits `site/data/` and `state/` as
-  `data: YYYY-MM-DD`, and redeploys. Or with the GitHub CLI:
-  `gh workflow run update.yml`.
-- **Pushing to `main`** runs the tests and redeploys the data already in the
-  repo. It does not scrape.
+- **Daily:** the scheduled task "semi-jobs daily update" on the laptop, at
+  07:00 local time (or as soon as the laptop is on and you are logged in, if
+  it missed 07:00). See [Daily update on the laptop](#daily-update-on-the-laptop).
+- **By hand, on the laptop** (PowerShell, from the `semi-jobs` folder):
+
+  ```powershell
+  Start-ScheduledTask -TaskName "semi-jobs daily update"   # same as the daily run, hidden
+  # or, visible in this window:
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\daily_update.ps1
+  # a second scrape on a day that already has its "data: <today>" commit:
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts\daily_update.ps1 -Force
+  ```
+
+  It pulls, scrapes, commits `site/data/` and `state/` as `data: YYYY-MM-DD`
+  and pushes; the push redeploys the site. Without `-Force` it does nothing
+  if today's data commit already exists.
+- **Pushing to `main`** (any commit, including the laptop's data commits)
+  runs the tests and deploys what is in the repo.
+- **On GitHub, Actions → update → Run workflow** (or
+  `gh workflow run update.yml`) only redeploys the data already in the repo.
+  It never scrapes.
 
 The site shows the time of the last update. If it is older than 48 hours, the
-header says the daily update may have failed: check the Actions tab.
+header says the daily update may have failed: check `logs\daily_update.log`
+on the laptop (and the Actions tab if the data commit was pushed but the site
+did not change).
 
 ## Reading the status panel
 
@@ -249,89 +272,175 @@ last 30 days and `feed.xml` is an RSS feed of new postings.
   which are never put in the URL; `semi-jobs:marks:v1` holds the Saved /
   Applied marks per job.
 
+## Daily update on the laptop
+
+**Why not on GitHub.** On 2026-12-22, from GitHub-hosted Actions runners,
+Workday answered HTTP 429 (Too Many Requests) to the very first request for
+13 of 17 Workday companies: runners share datacenter IP addresses that
+Workday throttles. From this laptop all 26 sources worked. Pushing past a
+throttle (more retries, other IPs) would break the ground rules, so the
+scrape runs on the laptop and GitHub only tests and hosts. The site link
+stays public and unchanged: https://nguyendangdrexel.github.io/semi-jobs/.
+
+**What runs.** A Windows Scheduled Task, **"semi-jobs daily update"**, for
+the current user:
+
+- daily at 07:00 local time; **StartWhenAvailable**, so a run missed while
+  the laptop was off or asleep starts soon after it wakes or you log in (it
+  does not wake the laptop);
+- only while you are logged on (it uses your normal git login through the
+  `gh` credential helper; the task stores no password), only with a network
+  connection, also on battery;
+- stopped after 1 hour; a second copy never starts while one is running;
+- runs `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File <repo>\scripts\daily_update.ps1`
+  (a console window may flash for a moment).
+
+`scripts\daily_update.ps1`:
+
+It runs unattended, so it only ever publishes data commits:
+
+1. **Refuses** (logs why, exits 1, scrapes and pushes nothing) when the repo
+   is not on `main`, a rebase/merge/cherry-pick is in progress, local `main`
+   has unpushed commits that are not `data: ...` commits ("unpushed non-data
+   commits: ...; push or reset them yourself"), or `scraper/` or `config/`
+   have uncommitted changes (half-edited code must not publish data). Push or
+   undo your own work first; the next run then goes ahead.
+2. If today's `data: YYYY-MM-DD` commit is already in the history, does
+   nothing (so a catch-up run after waking does not scrape twice); if data
+   commits are waiting to be pushed, pushes them. `-Force` scrapes anyway.
+3. Throws away uncommitted changes in `site/data/` and `state/` (left by a
+   killed or manual run; the run rewrites them anyway), then
+   `git pull --rebase --autostash` (3 tries for network errors; a conflict is
+   aborted with `git rebase --abort` and logged).
+4. Runs `.venv\Scripts\python.exe -m scraper` with `SEMI_JOBS_REPO_URL` and
+   `SEMI_JOBS_SITE_URL` set, killed after 40 minutes. If it crashes or times
+   out, `site/data/` and `state/` are restored from the last commit
+   (`git checkout HEAD` + `git clean`), nothing is committed and the script
+   exits 1. (One company failing is not a crash: it only shows in the status
+   panel.)
+5. Checks again that the repo is still on `main` with nothing in progress
+   (you may have switched branches during the scrape; if so it restores the
+   data and exits 1). If `site/data/` or `state/` changed, commits only those
+   two paths as `data: YYYY-MM-DD` with your normal git identity and pushes
+   local `main` explicitly (`refs/heads/main:refs/heads/main`, never the
+   current branch). If the push is rejected: pull with rebase and push once
+   more; if it still fails, the commit stays local and the next run pushes
+   it.
+
+Before every push (also the one in step 2) it runs `git fetch origin main`
+(3 tries; no push if that fails) and then checks the commits local `main`
+has that GitHub does not: every one must be titled `data: ...`, none may be
+a merge, and together they may change only files under `site/data/` and
+`state/`. Otherwise it refuses as in step 1, so a code change cannot be
+published under a `data:` title or ride along with a data commit.
+
+The push starts the GitHub workflow, which runs the tests and deploys.
+
+**Requirements.** The laptop must be on, logged in and online at some point
+every day. Days it is not, the site keeps the last data (after 48 hours the
+header warns that the update may have failed); the next run catches up in one
+go. The venv must exist (`.venv\Scripts\python.exe`).
+
+**Tests.** `tests/test_laptop_scripts.py` runs the script (on Windows) against
+a temporary repo with a local bare remote and a stub scraper: a normal run,
+unpushed non-data commits, a branch switch during the scrape, dirty
+`scraper/`, already done today, and a scraper crash. `-RepoRoot`, `-Python`,
+`-Remote` and `-Today` exist for those tests.
+
+**Checking it.**
+
+```powershell
+Get-Content logs\daily_update.log -Tail 60          # last run (log keeps the last 2000 lines)
+Get-ScheduledTaskInfo -TaskName "semi-jobs daily update"   # LastRunTime, LastTaskResult, NextRunTime
+```
+
+`LastTaskResult` 0 = done or skipped, 1 = failed (see the log),
+267011 = never run yet. The task is also listed in the Task Scheduler app
+(Task Scheduler Library).
+
+**Installing, moving, removing** (PowerShell, from the `semi-jobs` folder; no
+administrator rights needed):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install_task.ps1            # 07:00
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install_task.ps1 -At 06:30  # other time
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\uninstall_task.ps1
+```
+
+Installing again replaces the task. The task holds the script's full path:
+after moving or renaming the repo folder, run `install_task.ps1` again.
+
 ## GitHub automation
 
-`.github/workflows/update.yml`, one workflow:
+`.github/workflows/update.yml`, one workflow. It never scrapes and never
+commits.
 
-- Triggers: `schedule` (`17 11 * * *` UTC), `workflow_dispatch`, `push` to
-  `main`.
-- Scheduled and manual runs: check out → Python 3.12 with pip cache → install
-  → `pytest` → `python -m scraper` → commit `site/data/` and `state/` if they
-  changed (as `github-actions[bot]`, message `data: YYYY-MM-DD`) → upload
-  `site/` as the Pages artifact → deploy.
-- Push runs: tests, then deploy the data already in the repo.
-- If the scrape step crashes or passes its 22-minute limit, nothing is
-  committed, whatever it half-wrote in `site/data/` and `state/` is thrown
-  away (`git checkout` + `git clean`), the previous data is deployed, and the
-  run ends red so GitHub emails you. (Individual company failures do not do this; they only
-  show in the status panel.)
-- `permissions: contents: write, pages: write, id-token: write`;
-  `timeout-minutes: 30`. No secrets.
+- Triggers: `push` to `main` (code changes and the laptop's `data:` commits)
+  and `workflow_dispatch` (redeploy by hand). No `schedule`.
+- Steps: check out → Python 3.12 with pip cache → install → `pytest` →
+  upload `site/` as the Pages artifact → deploy. Failing tests stop the
+  deploy; the previous site stays up.
+- `permissions: contents: read, pages: write, id-token: write` (nothing is
+  pushed from GitHub any more); `timeout-minutes: 30`. No secrets.
 - One `concurrency` group with `cancel-in-progress: false` and `queue: max`:
-  runs wait in line first in, first out (up to 100 pending), and a running
-  scrape is never cancelled. Without `queue: max`, GitHub keeps only one
-  pending run per group and a newer one cancels it, so a push during a scrape
-  could drop a queued scheduled run
+  runs wait in line first in, first out (up to 100 pending) instead of a
+  newer pending run cancelling an older one
   ([workflow syntax → concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency)).
 - Checkout uses `ref: ${{ github.ref }}`, i.e. the branch tip when the job
-  starts rather than the commit that triggered it, so a run that waited behind
-  a scrape builds on (and deploys) that scrape's data commit. If the data push
-  is still rejected, it rebases and retries, three attempts in all.
-- The workflow sets `SEMI_JOBS_REPO_URL` to the repo URL so the User-Agent
-  names the real repo. For a custom domain, add a repository variable
-  `SEMI_JOBS_SITE_URL` (Settings → Secrets and variables → Actions →
-  Variables); it is only used for links in `feed.xml`.
+  starts rather than the commit that triggered it, so a run that waited in
+  the queue deploys the newest data.
+- **Data commits deploy.** The laptop pushes with your own credentials, and
+  such pushes start workflows (only pushes made with the built-in
+  `GITHUB_TOKEN` do not;
+  [Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)).
+  The workflow itself never pushes, so there is no loop, and the old guard
+  that skipped `data: ` commits is gone.
+- **Manual runs only redeploy.** There is deliberately no "scrape on GitHub"
+  option: from runners most Workday companies fail with 429, and a scrape
+  there would race the laptop's pushes.
 - Actions used (latest major versions on 2026-12-22, from each action's
   GitHub releases page): `actions/checkout@v7`, `actions/setup-python@v7`,
   `actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`,
   `actions/deploy-pages@v5`.
 
-**No loop on the bot's own commits.** The data commit is pushed with the
-built-in `GITHUB_TOKEN`, and GitHub does not start workflow runs for events
-caused by `GITHUB_TOKEN` (except `workflow_dispatch` / `repository_dispatch`;
-[Events that trigger workflows](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)).
-As a second guard, a push whose head commit message starts with `data: `
-skips the build.
-
 **Setting it up (once):** create the public repo `semi-jobs`, push, then turn
 on Pages with the workflow as its source:
 `gh api -X POST repos/<owner>/semi-jobs/pages -f build_type=workflow`, or
 Settings → Pages → Source → **GitHub Actions**. Until Pages is on, the
-"Configure Pages" step fails. Then run the workflow once by hand. Deploys are
-accepted from `main` only (the default `github-pages` environment rule).
+"Configure Pages" step fails. Deploys are accepted from `main` only (the
+default `github-pages` environment rule). Then install the scheduled task on
+the laptop (above).
 
 ### Keeping the daily schedule alive
 
-GitHub's rule (checked 2026-12-22): *"In a public repository, scheduled
-workflows are automatically disabled when no repository activity has occurred
-in 60 days."*
-([Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows);
-the same sentence is in
-[Events that trigger workflows → schedule](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows).)
-GitHub does not define "repository activity".
+GitHub disables *scheduled* workflows in a public repository after 60 days
+without repository activity
+([Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows)).
+That no longer matters here: the workflow has no `schedule` trigger, so the
+keepalive job that used to re-enable it was removed. Push-triggered runs are
+not affected by that rule.
 
-What keeps it running here:
-
-1. **The daily data commit.** `status.json` carries the run time, so every
-   successful scrape changes it and the bot pushes a commit every day. Pushed
-   commits are the usual meaning of repository activity, but GitHub does not
-   say in writing that commits made by `github-actions[bot]` count.
-2. **A keepalive job**, because of that gap. On scheduled runs only, a small
-   job with just `actions: write` permission calls the documented REST API
-   [Enable a workflow](https://docs.github.com/en/rest/actions/workflows#enable-a-workflow)
-   (`PUT /repos/{owner}/{repo}/actions/workflows/update.yml/enable`). It is
-   `continue-on-error`, so it can never fail the run. That re-enabling keeps
-   the timer from running out is reported by users
-   ([community discussion 86087](https://github.com/orgs/community/discussions/86087)),
-   not documented by GitHub. Third-party keepalive actions that make dummy
-   commits were avoided.
-3. **If it is disabled anyway**, GitHub emails the owner. Open **Actions →
-   update → Enable workflow** (or `gh workflow enable update.yml`), then run it
-   by hand.
+What keeps the daily update going now is the laptop: the scheduled task must
+stay registered (`Get-ScheduledTask -TaskName "semi-jobs daily update"`) and
+the laptop must be on and logged in at some point each day. If the task is
+gone (new Windows install, repo moved), run `scripts\install_task.ps1` again.
 
 ## Design decisions
 
 Decisions made while building, that change what you see:
+
+**Automation**
+- **The scrape runs on the laptop, not on GitHub** (since 2026-12-22): from
+  Actions runners Workday answered 429 for 13 of 17 companies on the first
+  request. The laptop's scheduled task pushes `data: YYYY-MM-DD`; GitHub
+  only tests and deploys. Details in
+  [Daily update on the laptop](#daily-update-on-the-laptop). This replaces
+  the scheduled scrape that SCRAPER_SPEC.md section 11 describes.
+- **One scrape per day.** The daily script skips when today's data commit
+  exists (a catch-up run after waking must not scrape twice); `-Force`
+  overrides it.
+- **Manual workflow runs only redeploy**, they never scrape (no input to
+  scrape on GitHub: it would mostly fail with 429).
 
 **Workday**
 - **2000 cap.** Some tenants (NVIDIA, Applied Materials) report `total`

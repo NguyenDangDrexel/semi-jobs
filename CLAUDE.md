@@ -11,6 +11,11 @@ and design decisions: README.md.
 - `.venv/Scripts/python -m scraper --only Micron` — one company (others keep their data)
 - `.venv/Scripts/python -m scraper [--no-details]` — full run, writes site/data/ and state/
 - `.venv/Scripts/python -m http.server 8000 -d site` — preview (file:// does not work)
+- `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\daily_update.ps1 [-Force]`
+  — publish a refresh (scrape + commit + push); or
+  `Start-ScheduledTask -TaskName "semi-jobs daily update"`
+- `Get-Content logs\daily_update.log -Tail 60`,
+  `Get-ScheduledTaskInfo -TaskName "semi-jobs daily update"` — check the daily run
 
 ## Architecture (data flows top to bottom)
 - `config/companies.yaml` — what to track; schema in its header comment.
@@ -39,11 +44,27 @@ and design decisions: README.md.
 - `scraper/__main__.py` — CLI; full run always exits 0 unless it crashes.
 - `site/` — index.html, app.js, style.css; vanilla JS, no build step.
   app.js exports its pure helpers for tests/test_site.py (run with Node).
-- `.github/workflows/update.yml` — daily 11:17 UTC + manual: pytest, scrape,
-  commit `data: YYYY-MM-DD`, deploy Pages. Push to main: pytest + redeploy, no
-  scrape. Runs queue FIFO (`queue: max`) and check out the branch tip; a
-  failed scrape restores the committed data before deploying. A keepalive
-  job re-enables the workflow (60-day inactivity rule).
+- `scripts/daily_update.ps1` — THE daily scrape, on the owner's laptop (Windows
+  Scheduled Task "semi-jobs daily update", 07:00 local, StartWhenAvailable,
+  only when logged on). Publishes only data commits: refuses (exit 1) when not
+  on main, a rebase/merge is in progress, origin/main..main has a non-`data: `
+  commit, a merge, or any path outside site/data/ + state/ (checked after a
+  `git fetch` before every push), or scraper/ or config/ are dirty. Skips if `data: <today>` is in
+  HEAD's history (`-Force` overrides; pending data commits get pushed);
+  discards uncommitted site/data + state; pull --rebase --autostash;
+  `.venv\Scripts\python.exe -m scraper` (40 min limit; crash or timeout ->
+  restore site/data + state from HEAD, no commit, exit 1); re-checks it is
+  still on main; commits only site/data + state as `data: YYYY-MM-DD` with
+  the user's git identity; pushes `refs/heads/main:refs/heads/main` (one pull
+  --rebase retry). `-RepoRoot/-Python/-Remote/-Today` are for the tests. Log: `logs/daily_update.log` (gitignored, last
+  2000 lines). `scripts/install_task.ps1` / `uninstall_task.ps1` (re)register /
+  remove the task. Why on the laptop: Actions runners got Workday 429s for
+  13/17 companies (2026-12-22). Checked by tests/test_laptop_scripts.py.
+  Do not run the daily script from an agent unless asked: it pushes to main.
+- `.github/workflows/update.yml` — push to main + manual dispatch only (no
+  schedule, no scrape, no commits): pytest, then deploy site/ to Pages.
+  Laptop `data:` pushes deploy (no skip guard). contents: read. Runs queue
+  FIFO (`queue: max`) and check out the branch tip.
   Checked by tests/test_workflow.py.
 
 ## Adding a company
