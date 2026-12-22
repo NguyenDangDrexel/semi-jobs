@@ -23,7 +23,11 @@ Per platform (field names checked on live responses, 2026-12-22):
               has one.
 - smartrecruiters (robots.txt disallows the API), manual, unknown platforms
   and anything that fails: JDUnavailable, so the UI shows the paste box.
-Careers-page HTML is never fetched.
+Careers-page HTML is never fetched. The network fetch has HttpClient's 30 s
+timeout; the HTML -> Markdown conversion runs in a child process killed after
+CONVERT_TIMEOUT (15 s, html_to_markdown_with_timeout), because hostile markup
+can make html.parser run for an hour while holding the GIL. The daily scrape
+never imports this module.
 
 The returned `html` is the feed's original HTML and is UNTRUSTED: never insert
 it into a page.
@@ -71,11 +75,14 @@ plain-text display or search use unescape_markdown(md).
 from __future__ import annotations
 
 import html as htmlmod
+import math
+import multiprocessing
+import multiprocessing.connection
 import re
 import unicodedata
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -103,6 +110,8 @@ MAX_TREE_DEPTH = 2000          # deeper tree (counted while bs4 builds it): plai
 MAX_TREE_COST = 20_000_000     # sum of the depth over all nodes (bs4's work): same
 MAX_HTML_CHARS = 1_000_000     # real JDs are < 100 kB
 MAX_HREF = 2000
+CONVERT_TIMEOUT = 15.0         # seconds for html_to_markdown in its child process
+MAX_CONVERT_TIMEOUT = 300.0
 _SAFE_HREF_RE = re.compile(r"^(?:https?://|mailto:)[^\s\x00-\x1f\x7f-\x9f()<>\[\]\\\"'`]+$",
                            re.IGNORECASE)
 _MD_ESCAPE_RE = re.compile(r"([\\`\[\]<~|])")
@@ -172,7 +181,7 @@ def fetch_description(job: dict, http: HttpClient | None = None, *,
                                 f"paste the description", platform)
         raw = fetchers[platform](company, job, http or HttpClient())
         raw = _clean_text(raw) if raw else raw
-        markdown = html_to_markdown(raw or "")
+        markdown = html_to_markdown_with_timeout(raw or "", platform=platform)
     except JDUnavailable:
         raise
     except HttpError as exc:
@@ -453,6 +462,101 @@ def html_text(raw_html: str) -> str:
     collector.close()
     text = "".join(collector.parts)
     return "\n".join(re.sub(r"[ \t\f\v]+", " ", line).strip() for line in text.split("\n"))
+
+
+def html_to_markdown_with_timeout(raw_html: str, seconds: Any = CONVERT_TIMEOUT, *,
+                                  platform: str | None = None,
+                                  reader: Callable[[str], Any] | None = None) -> str:
+    """html_to_markdown in a separate (spawned) process, killed after
+    `seconds` (0 to MAX_CONVERT_TIMEOUT; junk -> CONVERT_TIMEOUT). Hostile
+    markup can make html.parser quadratic (Python 3.12.1: about an hour for
+    1 MB of unclosed tags) and it holds the GIL, which would freeze the whole
+    tracker server. A timeout, a crash in the child or markup the converter
+    rejects raise JDFetchError, so the page shows the paste box. The child is
+    always stopped before this returns. Costs a process start.
+
+    `reader` replaces html_to_markdown in the child (tests simulate a hang
+    with it); it must be a module-level function, importable in a fresh
+    process. fetch_description never passes it."""
+    if not raw_html or not str(raw_html).strip():
+        return ""
+    raw = str(raw_html)[:MAX_HTML_CHARS]
+    seconds = _convert_timeout(seconds)
+    receiver = sender = proc = None
+    try:
+        ctx = multiprocessing.get_context("spawn")
+        receiver, sender = ctx.Pipe(duplex=False)
+        proc = ctx.Process(target=_convert_child, args=(raw, sender, reader),
+                           name="jd-convert", daemon=True)
+        proc.start()
+        sender.close()
+        sender = None
+        # Wake on an answer or on the child's exit (a crash must not wait out the limit).
+        ready = multiprocessing.connection.wait([receiver, proc.sentinel], seconds)
+        if not ready:
+            raise JDFetchError("the job description took too long to convert; paste it",
+                               platform)
+        result = None                         # the child died without answering
+        try:
+            if receiver.poll(0):
+                result = receiver.recv()
+        except (EOFError, OSError):           # BrokenPipeError on Windows
+            pass
+    finally:
+        for conn in (sender, receiver):
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+        if proc is not None:
+            _stop_child(proc)
+    if isinstance(result, tuple) and len(result) == 2 and result[0] == "ok" \
+            and isinstance(result[1], str):
+        return result[1]
+    if isinstance(result, tuple) and len(result) == 2 and result[0] == "error":
+        raise JDFetchError(f"could not convert the description ({str(result[1])[:200]}); "
+                           f"paste it", platform)
+    raise JDFetchError("the job description could not be converted (the converter "
+                       "stopped); paste it", platform)
+
+
+def _convert_timeout(value: Any) -> float:
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return CONVERT_TIMEOUT
+    if math.isnan(seconds):
+        return CONVERT_TIMEOUT
+    return min(max(0.0, seconds), MAX_CONVERT_TIMEOUT)
+
+
+def _convert_child(raw: str, conn: Any, reader: Callable[[str], Any] | None = None) -> None:
+    """Runs in the child process: send ("ok", markdown) or ("error", why)."""
+    try:
+        try:
+            result: Any = ("ok", (reader or html_to_markdown)(raw))
+        except Exception as exc:              # parser rejected the markup, ...
+            result = ("error", f"{type(exc).__name__}: {str(exc)[:200]}")
+        conn.send(result)
+    except Exception:                         # e.g. the pipe is gone: nobody to tell
+        pass
+    finally:
+        conn.close()
+
+
+def _stop_child(proc: Any) -> None:
+    proc.join(0.5)
+    if proc.is_alive():
+        proc.terminate()
+        proc.join(2)
+    if proc.is_alive():
+        proc.kill()
+        proc.join(2)
+    try:
+        proc.close()                          # frees its handles; fails only if running
+    except Exception:
+        pass
 
 
 def plain_markdown(text: str) -> str:

@@ -81,6 +81,25 @@ def _no_lever_pacing(monkeypatch):
     monkeypatch.setattr(lever_src, "_pace", lambda: None)
 
 
+@pytest.fixture(autouse=True)
+def _convert_in_process(request, monkeypatch):
+    """fetch_description converts in a child process (about 0.3 s each on
+    Windows); most tests convert in-process instead. Tests that take the
+    `real_child` fixture keep the child process."""
+    if "real_child" not in request.fixturenames:
+        monkeypatch.setattr(jd, "html_to_markdown_with_timeout",
+                            lambda raw, seconds=None, *, platform=None, reader=None:
+                            jd.html_to_markdown(raw))
+
+
+@pytest.fixture
+def real_child():
+    """fetch_description really converts in a child process in this test."""
+    yield
+    import multiprocessing
+    assert not [p for p in multiprocessing.active_children() if p.name == "jd-convert"]
+
+
 # ---------------------------------------------------------------- Workday
 
 WD_DETAIL = ("https://analogdevices.wd1.myworkdayjobs.com/wday/cxs/analogdevices/External"
@@ -771,3 +790,105 @@ def test_rendered_with_html_enabled_gives_no_live_html(raw):
             assert re.fullmatch(r' href="(https?://|mailto:)[^"]*"', m.group(3)), m.group(0)
         else:
             assert m.group(3).strip() in ("", 'class="language-"'), m.group(0)
+
+
+# ---------------------------------------------------------------- round 5 (T2): child process
+
+# Generous bounds: the limit plus process start and stop on a slow CI runner.
+MARGIN = 20.0
+
+
+def _hanging_converter(raw):
+    """Runs in the child (importable as tests.test_jd._hanging_converter)."""
+    import time
+    time.sleep(300)
+    return "never"
+
+
+def _crashing_converter(raw):
+    import os
+    os._exit(3)
+
+
+def _failing_converter(raw):
+    raise ValueError("markup rejected")
+
+
+def _junk_converter(raw):
+    return 42
+
+
+def test_normal_fetch_converts_in_a_child_with_the_same_markdown(real_child):
+    data = load("jd_workday_detail.json")
+    out, _ = fetch(ADI_JOB, {WD_DETAIL: data})
+    assert out["markdown"] == jd.html_to_markdown(data["jobPostingInfo"]["jobDescription"])
+    assert out["markdown"].startswith("**About Analog Devices**\n\n")
+
+
+@pytest.mark.parametrize("raw", [EVIL] + [r for r, _ in REVIEW_HTML] + [
+    load("jd_lever_posting_rigetti.json")["description"], "", "   "])
+def test_child_conversion_matches_in_process(real_child, raw):
+    assert jd.html_to_markdown_with_timeout(raw) == jd.html_to_markdown(raw)
+
+
+def test_hanging_conversion_is_cut_off(real_child):
+    import time
+    start = time.monotonic()
+    with pytest.raises(jd.JDFetchError, match="took too long to convert"):
+        jd.html_to_markdown_with_timeout("<p>x</p>", seconds=3, reader=_hanging_converter)
+    assert 3 <= time.monotonic() - start < 3 + MARGIN
+
+
+def test_hanging_conversion_through_fetch_is_a_fetch_error(real_child, monkeypatch):
+    real = jd.html_to_markdown_with_timeout
+    monkeypatch.setattr(jd, "html_to_markdown_with_timeout",
+                        lambda raw, seconds=None, **k: real(raw, 2, reader=_hanging_converter, **k))
+    with pytest.raises(jd.JDFetchError, match="took too long") as info:
+        fetch(ADI_JOB, {WD_DETAIL: load("jd_workday_detail.json")})
+    assert info.value.platform == "workday"
+
+
+@pytest.mark.parametrize("reader,match", [
+    (_crashing_converter, "converter stopped"),
+    (_failing_converter, r"could not convert the description \(ValueError: markup rejected\)"),
+    (_junk_converter, "converter stopped"),
+])
+def test_crashing_or_failing_conversion_is_a_fetch_error(real_child, reader, match):
+    import time
+    start = time.monotonic()
+    with pytest.raises(jd.JDFetchError, match=match):
+        jd.html_to_markdown_with_timeout("<p>x</p>", seconds=60, reader=reader)
+    assert time.monotonic() - start < MARGIN       # a crash doesn't wait out the 60 s
+
+
+@pytest.mark.parametrize("value,expected", [
+    (5, 5.0), ("2.5", 2.5), (-1, 0.0), (float("inf"), jd.MAX_CONVERT_TIMEOUT),
+    (float("nan"), jd.CONVERT_TIMEOUT), ("soon", jd.CONVERT_TIMEOUT), (None, jd.CONVERT_TIMEOUT),
+])
+def test_convert_timeout_values(value, expected):
+    assert jd._convert_timeout(value) == expected
+
+
+def test_the_test_hook_is_never_used_in_production():
+    import inspect
+    assert "reader" not in inspect.signature(jd.fetch_description).parameters
+    assert jd.CONVERT_TIMEOUT == 15.0
+    src = inspect.getsource(jd.fetch_description)
+    assert 'html_to_markdown_with_timeout(raw or "", platform=platform)' in src
+    root = Path(__file__).resolve().parent.parent
+    for path in list((root / "apptracker").glob("*.py")) + list((root / "scraper").rglob("*.py")):
+        if path.name != "jd.py":
+            assert "reader=" not in path.read_text(encoding="utf-8") or path.name == "cvtext.py", path
+
+
+def test_the_daily_scrape_never_imports_jd():
+    """The scheduled scrape (python -m scraper) must not load the tracker's JD code."""
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parent.parent
+    code = ("import sys, scraper.__main__, scraper.pipeline, scraper.export, scraper.store, "
+            "scraper.classify, scraper.sources; print('scraper.jd' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == "False"
