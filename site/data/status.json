@@ -1,9 +1,9 @@
 {
- "generated_at": "2026-12-22T06:21:42Z",
+ "generated_at": "2026-12-22T06:33:33Z",
  "summary": {
   "companies": 35,
-  "ok": 26,
-  "failed": 0,
+  "ok": 13,
+  "failed": 13,
   "manual": 9,
   "not_run": 0,
   "jobs": 1186
@@ -20,19 +20,19 @@
     "tenant": "micron",
     "site": "External"
    },
-   "ok": true,
-   "error": null,
-   "total": 3120,
-   "fetched": 3120,
-   "us": 1058,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://micron.wd1.myworkdayjobs.com/wday/cxs/micron/External/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 248,
    "full_time": 206,
    "interns": 42,
    "other": 0,
    "new": 35,
-   "duration_s": 213.3,
+   "duration_s": 19.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Samsung Austin Semiconductor",
@@ -45,19 +45,19 @@
     "tenant": "sec",
     "site": "Samsung_Careers"
    },
-   "ok": true,
-   "error": null,
-   "total": 607,
-   "fetched": 286,
-   "us": 286,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://sec.wd3.myworkdayjobs.com/wday/cxs/sec/Samsung_Careers/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 96,
    "full_time": 94,
    "interns": 2,
    "other": 0,
    "new": 9,
-   "duration_s": 61.5,
+   "duration_s": 15.6,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Analog Devices",
@@ -70,19 +70,19 @@
     "tenant": "analogdevices",
     "site": "External"
    },
-   "ok": true,
-   "error": null,
-   "total": 740,
-   "fetched": 305,
-   "us": 305,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://analogdevices.wd1.myworkdayjobs.com/wday/cxs/analogdevices/External/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 47,
    "full_time": 21,
    "interns": 26,
    "other": 0,
    "new": 2,
-   "duration_s": 36.8,
+   "duration_s": 19.3,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Microchip",
@@ -105,9 +105,9 @@
    "interns": 3,
    "other": 0,
    "new": 2,
-   "duration_s": 14.7,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 21.4,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "NXP",
@@ -120,19 +120,19 @@
     "tenant": "nxp",
     "site": "careers"
    },
-   "ok": true,
-   "error": null,
-   "total": 826,
-   "fetched": 191,
-   "us": 191,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://nxp.myworkdayjobs.com/wday/cxs/nxp/careers/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 28,
    "full_time": 24,
    "interns": 4,
    "other": 0,
    "new": 0,
-   "duration_s": 19.8,
+   "duration_s": 26.9,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Wolfspeed",
@@ -155,9 +155,9 @@
    "interns": 6,
    "other": 0,
    "new": 4,
-   "duration_s": 26.8,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 4.3,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Lumentum",
@@ -170,19 +170,19 @@
     "tenant": "lumentum",
     "site": "LITE"
    },
-   "ok": true,
-   "error": null,
-   "total": 267,
-   "fetched": 267,
-   "us": 80,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://lumentum.wd5.myworkdayjobs.com/wday/cxs/lumentum/LITE/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 23,
    "full_time": 16,
    "interns": 7,
    "other": 0,
    "new": 2,
-   "duration_s": 19.9,
+   "duration_s": 14.3,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "KLA",
@@ -198,19 +198,19 @@
      "UR"
     ]
    },
-   "ok": true,
-   "error": null,
-   "total": 1399,
-   "fetched": 568,
-   "us": 538,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://kla.wd1.myworkdayjobs.com/wday/cxs/kla/Search/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 50,
    "full_time": 12,
    "interns": 38,
    "other": 0,
    "new": 3,
-   "duration_s": 43.5,
+   "duration_s": 14.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Entegris",
@@ -223,19 +223,19 @@
     "tenant": "entegris",
     "site": "EntegrisCareers"
    },
-   "ok": true,
-   "error": null,
-   "total": 614,
-   "fetched": 348,
-   "us": 348,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://entegris.wd1.myworkdayjobs.com/wday/cxs/entegris/EntegrisCareers/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 37,
    "full_time": 14,
    "interns": 23,
    "other": 0,
    "new": 2,
-   "duration_s": 29.0,
+   "duration_s": 14.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Silfex",
@@ -258,9 +258,9 @@
    "interns": 0,
    "other": 0,
    "new": 0,
-   "duration_s": 3.5,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 1.3,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Intel",
@@ -273,19 +273,19 @@
     "tenant": "intel",
     "site": "External"
    },
-   "ok": true,
-   "error": null,
-   "total": 817,
-   "fetched": 817,
-   "us": 475,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://intel.wd1.myworkdayjobs.com/wday/cxs/intel/External/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 126,
    "full_time": 120,
    "interns": 6,
    "other": 0,
    "new": 16,
-   "duration_s": 114.8,
+   "duration_s": 14.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "NVIDIA",
@@ -298,19 +298,19 @@
     "tenant": "nvidia",
     "site": "NVIDIAExternalCareerSite"
    },
-   "ok": true,
-   "error": null,
-   "total": 2675,
-   "fetched": 1507,
-   "us": 1507,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://nvidia.wd5.myworkdayjobs.com/wday/cxs/nvidia/NVIDIAExternalCareerSite/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 89,
    "full_time": 49,
    "interns": 40,
    "other": 0,
    "new": 15,
-   "duration_s": 115.1,
+   "duration_s": 50.8,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "GlobalFoundries",
@@ -323,19 +323,19 @@
     "tenant": "globalfoundries",
     "site": "External"
    },
-   "ok": true,
-   "error": null,
-   "total": 921,
-   "fetched": 449,
-   "us": 449,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://globalfoundries.wd1.myworkdayjobs.com/wday/cxs/globalfoundries/External/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 92,
    "full_time": 73,
    "interns": 19,
    "other": 0,
    "new": 13,
-   "duration_s": 60.3,
+   "duration_s": 21.4,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Broadcom",
@@ -348,19 +348,19 @@
     "tenant": "broadcom",
     "site": "External_Career"
    },
-   "ok": true,
-   "error": null,
-   "total": 564,
-   "fetched": 564,
-   "us": 370,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://broadcom.wd1.myworkdayjobs.com/wday/cxs/broadcom/External_Career/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 35,
    "full_time": 35,
    "interns": 0,
    "other": 0,
    "new": 2,
-   "duration_s": 34.2,
+   "duration_s": 14.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Marvell",
@@ -373,19 +373,19 @@
     "tenant": "marvell",
     "site": "MarvellCareers"
    },
-   "ok": true,
-   "error": null,
-   "total": 420,
-   "fetched": 221,
-   "us": 221,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://marvell.wd1.myworkdayjobs.com/wday/cxs/marvell/MarvellCareers/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 27,
    "full_time": 21,
    "interns": 6,
    "other": 0,
    "new": 3,
-   "duration_s": 19.9,
+   "duration_s": 14.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Applied Materials",
@@ -398,19 +398,19 @@
     "tenant": "amat",
     "site": "External"
    },
-   "ok": true,
-   "error": null,
-   "total": 2231,
-   "fetched": 1051,
-   "us": 1051,
+   "ok": false,
+   "error": "HttpError: HTTP 429 for https://amat.wd1.myworkdayjobs.com/wday/cxs/amat/External/jobs after 4 attempts",
+   "total": null,
+   "fetched": null,
+   "us": null,
    "matched": 152,
    "full_time": 126,
    "interns": 26,
    "other": 0,
    "new": 20,
-   "duration_s": 129.1,
+   "duration_s": 14.2,
    "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Cadence",
@@ -433,9 +433,9 @@
    "interns": 3,
    "other": 0,
    "new": 0,
-   "duration_s": 8.6,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 13.2,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Amkor Technology",
@@ -624,9 +624,9 @@
    "interns": 0,
    "other": 0,
    "new": 1,
-   "duration_s": 0.5,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 0.1,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Lightmatter",
@@ -647,9 +647,9 @@
    "interns": 9,
    "other": 0,
    "new": 0,
-   "duration_s": 0.3,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 0.2,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "PsiQuantum",
@@ -670,9 +670,9 @@
    "interns": 0,
    "other": 0,
    "new": 0,
-   "duration_s": 0.3,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "duration_s": 0.4,
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Substrate",
@@ -694,8 +694,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.0,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Fab2 (formerly Atomic Semi)",
@@ -717,8 +717,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.5,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Etched",
@@ -740,8 +740,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.6,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Tenstorrent",
@@ -763,8 +763,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.1,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "d-Matrix",
@@ -786,8 +786,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.4,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "SambaNova",
@@ -809,8 +809,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.1,
-   "last_success": "2026-12-22T06:21:42Z",
-   "last_run": "2026-12-22T06:21:42Z"
+   "last_success": "2026-12-22T06:33:33Z",
+   "last_run": "2026-12-22T06:33:33Z"
   },
   {
    "name": "Ayar Labs",
