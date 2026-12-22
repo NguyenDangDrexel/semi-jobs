@@ -78,7 +78,7 @@ and try again"), 413 too large, 415 file type.
   POST /api/jd/preview            {job_id, job?} -> jd (fetch without creating a record)
   POST /api/cv/check              multipart: file, app_id? -> {sha256, size, duplicate}
                                   (same-CV message on drop; nothing is saved)
-  GET  /api/search?q=&include_cv=0&limit=50 -> {query, mode, results: [{id, fields,
+  GET  /api/search?q=&limit=50     -> {query, mode, results: [{id, fields,
                                   snippets[{field, parts[{text, match}]}], company, title,
                                   status, date_applied, job_id}]}
   GET  /api/attention             {items: [{kind, id, job_id, company, title, status, date,
@@ -117,9 +117,16 @@ as escaped plain text instead.
 
 `duplicate`: null or {count, name, message: "Same CV as used for N other
 applications (name)", uses[...]}. `cv_text` (CV uploads only, else null):
-{"indexed": bool, "note": ""} - the CV text goes into the local search index
-only; note says why it could not be read (the file is saved anyway). There is
-no JD-CV keyword match (dropped 2026-12-22, TRACKER_SPEC 5.2).
+{"indexed": bool, "note": ""} - the CV text is stored in the local search index
+only; note says why it could not be read (the file is saved anyway). Searching
+CV text is not exposed (/api/search has no include_cv; that is T6, ask the
+user first). There is no JD-CV keyword match (dropped 2026-12-22, TRACKER_SPEC
+5.2).
+
+Any error no handler expects (e.g. an OSError from a file another program
+holds) is logged with its traceback and answered as 500 {"error": a generic
+message, "code": "internal"} with the usual security headers; exception text
+is never sent.
 """
 from __future__ import annotations
 
@@ -129,6 +136,7 @@ import logging
 import os
 import re
 import secrets
+import stat as stat_module
 import subprocess
 import sys
 import tempfile
@@ -334,15 +342,17 @@ def jd_plain(md: str | None) -> str | None:
 NOT_SEARCHABLE = "its text is not searchable"
 
 
+_OLD_TAIL = "keyword match skipped"          # older cvtext notes ended with this
+
+
 def cv_note(note: str) -> str:
-    """cvtext's note with its old 'keyword match skipped' tail replaced: the
-    text is only used for search now."""
+    """cvtext's note (why the CV could not be read) plus what that means here:
+    the text is only used for search."""
     note = (note or "").strip()
     if note.endswith(NOT_SEARCHABLE):
         return note
-    tail = getattr(cvtext, "SKIPPED", "")
-    if tail and note.endswith(tail):
-        note = note[: -len(tail)].rstrip(" -\u2013")
+    if note.endswith(_OLD_TAIL):
+        note = note[: -len(_OLD_TAIL)].rstrip(" -\u2013")
     return f"{note or 'could not read the CV'} - {NOT_SEARCHABLE}"
 
 
@@ -595,6 +605,21 @@ def text_preview(path: Path) -> dict:
 
 # ---------------------------------------------------------------- backups
 
+def is_link(path: Path) -> bool:
+    """A symlink or a Windows directory junction (is_symlink() is False for
+    junctions). Other reparse points, e.g. OneDrive cloud-only placeholders,
+    are ordinary files and folders here. Unreadable -> treated as a link."""
+    try:
+        if path.is_symlink():
+            return True
+        if hasattr(path, "is_junction"):                    # Python 3.12+
+            return path.is_junction()
+        tag = getattr(os.lstat(path), "st_reparse_tag", 0)  # Python 3.11 on Windows
+        return bool(tag) and tag == getattr(stat_module, "IO_REPARSE_TAG_MOUNT_POINT", None)
+    except OSError:
+        return True
+
+
 def make_backup(root: Path, now: datetime, keep: int = BACKUPS_KEPT) -> dict:
     """Zip the data folder (without backups/) into backups/; keep the newest `keep`."""
     backups = root / storage.BACKUPS
@@ -613,11 +638,11 @@ def make_backup(root: Path, now: datetime, keep: int = BACKUPS_KEPT) -> dict:
                 here = Path(dirpath)
                 rel = here.relative_to(root)
                 dirnames[:] = sorted(d for d in dirnames
-                                     if not (here / d).is_symlink()
+                                     if not is_link(here / d)
                                      and not (rel == Path(".") and d == storage.BACKUPS))
                 for f in sorted(filenames):
                     p = here / f
-                    if p.is_symlink() or f.startswith(".tmp-"):
+                    if f.startswith(".tmp-") or is_link(p):
                         continue
                     z.write(p, arcname=(rel / f).as_posix())
         os.replace(tmp, target)
@@ -1277,12 +1302,13 @@ class Tracker:
 
     # ------------------------------------------------------------ search, attention, CVs
 
-    def search(self, q: str, include_cv: bool, limit: int) -> dict:
+    def search(self, q: str, limit: int) -> dict:
+        """Application fields and the JD only; CV text is never searched here."""
         store = self.need_store()
         q = (q or "")[:500]
         if self.index is None:
             return {"query": q, "mode": None, "results": []}
-        hits = self.index.search(q, limit=max(1, min(limit, 500)), include_cv=include_cv)
+        hits = self.index.search(q, limit=max(1, min(limit, 500)), include_cv=False)
         recs = {r["id"]: r for r in store.list_all()}
         out = []
         for h in hits:
@@ -1484,8 +1510,18 @@ class Tracker:
 
 # ---------------------------------------------------------------- guard middleware
 
+def internal_message(exc: BaseException) -> str:
+    """What the page is told about an unexpected error: no exception text."""
+    if isinstance(exc, OSError):
+        return ("A file or folder in the data folder could not be read or written. If it "
+                "is open in another program or still syncing, close it or wait, then try "
+                "again. Details are in the tracker's terminal window.")
+    return ("Something went wrong in the tracker. Details are in the tracker's terminal "
+            "window.")
+
+
 class GuardMiddleware:
-    """Host / Origin / token checks and security headers (pure ASGI)."""
+    """Host / Origin / token checks, security headers and the catch-all 500 (pure ASGI)."""
 
     def __init__(self, app: Any, tracker: Tracker):
         self.app = app
@@ -1529,8 +1565,12 @@ class GuardMiddleware:
             await send({"type": "http.response.body", "body": body})
             return
 
+        started = False
+
         async def send_with_headers(message: dict) -> None:
+            nonlocal started
             if message["type"] == "http.response.start":
+                started = True
                 hs = list(message.get("headers") or [])
                 if is_api:
                     drop = {k for k, _ in API_HEADERS}
@@ -1540,7 +1580,22 @@ class GuardMiddleware:
                 message = {**message, "headers": hs}
             await send(message)
 
-        await self.app(scope, receive, send_with_headers)
+        try:
+            await self.app(scope, receive, send_with_headers)
+        except Exception as exc:
+            # Anything no handler caught (e.g. an OSError from a file OneDrive
+            # holds): log the traceback here, answer with a JSON 500 carrying the
+            # same security headers. The exception text (it may hold paths) is
+            # never sent to the page.
+            log.error("unexpected error on %s %s", method, path, exc_info=exc)
+            if started:                 # too late for a clean answer; uvicorn closes it
+                raise
+            body = json.dumps({"error": internal_message(exc), "code": "internal"}).encode()
+            await send({"type": "http.response.start", "status": 500,
+                        "headers": [(b"content-type", b"application/json"),
+                                    (b"content-length", str(len(body)).encode()),
+                                    *API_HEADERS, *BASE_HEADERS]})
+            await send({"type": "http.response.body", "body": body})
 
 
 # ---------------------------------------------------------------- routes
@@ -1686,8 +1741,10 @@ async def r_check_cv(request: Request):
 
 
 @router.get("/api/search")
-def r_search(request: Request, q: str = "", include_cv: bool = False, limit: int = 50):
-    return _t(request).search(q, include_cv, limit)
+def r_search(request: Request, q: str = "", limit: int = 50):
+    # CV text is indexed but not searchable from the page: searching CVs is
+    # T6, which the spec says to ask the user about first.
+    return _t(request).search(q, limit)
 
 
 @router.get("/api/attention")

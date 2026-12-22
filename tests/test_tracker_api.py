@@ -11,8 +11,12 @@ import csv
 import hashlib
 import io
 import json
+import logging
+import os
 import re
 import socket
+import subprocess
+import sys
 import zipfile
 from contextlib import ExitStack
 from datetime import datetime, timedelta
@@ -444,9 +448,14 @@ def test_create_status_upload_search_flow(client, env, fake_jd):
     assert [h["id"] for h in hits] == [app["id"]]
     assert hits[0]["company"] == "Micron" and hits[0]["status"] == "Applied"
     assert any(p["match"] for s in hits[0]["snippets"] for p in s["parts"])
-    assert client.get("/api/search", params={"q": "zymurgyexpert"}).json()["results"] == []
-    cv_hits = client.get("/api/search", params={"q": "zymurgyexpert", "include_cv": "true"})
-    assert {h["id"] for h in cv_hits.json()["results"]} == {app["id"], other["id"]}
+    # CV text is stored in the index (spec 5.2) but not searchable from the page:
+    # searching CVs is T6, to be asked about first.
+    for params in ({"q": "zymurgyexpert"}, {"q": "zymurgyexpert", "include_cv": "true"},
+                   {"q": "zymurgyexpert", "include_cv": "1"}):
+        assert client.get("/api/search", params=params).json()["results"] == []
+    index = client.app_obj.state.tracker.index
+    stored = index.search("zymurgyexpert", include_cv=True)
+    assert {h["id"] for h in stored} == {app["id"], other["id"]}
 
     listing = client.get("/api/applications").json()
     assert listing["counts"] == {"Applied": 1, "Saved": 1}
@@ -730,8 +739,8 @@ def test_default_cv_reader_runs_in_a_separate_process(make_client):
     app_id = create(c)["application"]["id"]
     res = upload(c, app_id)
     assert res["cv_text"] == {"indexed": True, "note": ""}, res["cv_text"]
-    hits = c.get("/api/search", params={"q": "zymurgyexpert", "include_cv": "true"}).json()
-    assert [h["id"] for h in hits["results"]] == [app_id]
+    stored = c.app_obj.state.tracker.index.search("zymurgyexpert", include_cv=True)
+    assert [h["id"] for h in stored] == [app_id]
 
 
 def test_cover_letter_text_is_not_read(client):
@@ -1175,6 +1184,81 @@ def test_backup_zip_and_rotation(client, env, clock):
     assert f"applications/{folder}/application.json" in listed
     assert f"applications/{folder}/{cv}" in listed and "report.html" in listed
     assert not any(n.startswith("backups/") or "/.tmp-" in n for n in listed)
+
+
+def check_internal_error(r, *secrets_):
+    assert r.status_code == 500
+    assert r.headers["content-type"] == "application/json"
+    body = r.json()
+    assert body["code"] == "internal" and set(body) == {"error", "code"}
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in r.headers["content-security-policy"]
+    assert r.headers["cache-control"] == "no-store"
+    assert r.headers["x-frame-options"] == "DENY"
+    for secret in secrets_:
+        assert secret not in r.text
+    assert "Traceback" not in r.text
+
+
+def test_unexpected_os_error_is_a_json_500_with_security_headers(client, env, caplog):
+    (env.data / "calendar.ics").mkdir()                  # the export can't replace a folder
+    with caplog.at_level(logging.ERROR, logger="apptracker.api"):
+        r = client.post("/api/export/ics")
+    check_internal_error(r, str(env.data), "calendar.ics", "Tài liệu", "WinError", "Errno")
+    assert "could not be read or written" in r.json()["error"]
+    assert any(rec.exc_info and issubclass(rec.exc_info[0], OSError) for rec in caplog.records)
+    assert client.get("/api/applications").status_code == 200     # the server keeps going
+
+
+def test_unexpected_error_never_shows_its_text(client, env, monkeypatch, caplog):
+    def boom(*a, **k):
+        raise RuntimeError(f"secret detail {env.data}")
+    monkeypatch.setattr(client.app_obj.state.tracker, "attention_view", boom)
+    monkeypatch.setattr(client.app_obj.state.tracker, "jobs_dir", boom)
+    with caplog.at_level(logging.ERROR, logger="apptracker.api"):
+        r = client.get("/api/attention")
+        check_internal_error(r, "secret detail", str(env.data))
+        r = client.get("/data/jobs.json")                 # outside /api/ too
+    assert r.status_code == 500 and r.json()["code"] == "internal"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert "secret detail" in caplog.text                  # but it is logged
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="directory junctions are Windows-only")
+def test_backup_skips_directory_junctions(client, env, tmp_path):
+    app_id = create(client)["application"]["id"]
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("not part of the data folder", encoding="utf-8")
+    links = [folder_of(env, app_id) / "loop", env.data / "elsewhere"]
+    targets = [env.data, outside]                         # back up the tree / out of it
+    try:
+        for link, target in zip(links, targets):
+            done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                                  capture_output=True, timeout=30)
+            if done.returncode != 0 or not link.exists():
+                pytest.skip("could not create a directory junction here")
+        assert not links[0].is_symlink() and api.is_link(links[0])
+        r = client.post("/api/backup")
+        assert r.status_code == 200, r.text
+        with zipfile.ZipFile(env.data / "backups" / r.json()["file"]) as z:
+            listed = z.namelist()
+        assert not any("/loop/" in n or n.startswith("elsewhere/") or n.endswith("secret.txt")
+                       for n in listed), listed
+        assert any(n.endswith("/application.json") for n in listed)
+        assert len(listed) < 20
+    finally:
+        for link in links:
+            if os.path.lexists(link):
+                os.rmdir(link)                            # removes the junction, not its target
+    assert (outside / "secret.txt").is_file() and (env.data / "applications").is_dir()
+
+
+def test_is_link(tmp_path):
+    (tmp_path / "d").mkdir()
+    (tmp_path / "f.txt").write_text("x", encoding="utf-8")
+    assert api.is_link(tmp_path / "d") is False and api.is_link(tmp_path / "f.txt") is False
+    assert api.is_link(tmp_path / "missing") is False
 
 
 def test_csv_export(client):

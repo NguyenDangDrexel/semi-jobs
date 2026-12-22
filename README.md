@@ -565,9 +565,15 @@ Decisions made while building, that change what you see:
 - **Uploads** are capped while being read (20 MB + 1 MB form overhead): an
   oversized body gets 413 before anything is written. Type = extension
   allow-list + magic bytes.
-- **CV text** is read in a separate process with a 20 s limit, only for the
-  local search index. An unreadable or slow file gives a note and never fails
-  the save. There is no JD-CV keyword match (dropped 2026-12-22).
+- **CV text** is read in a separate process with a 20 s limit and stored in
+  the local search index. An unreadable or slow file gives a note and never
+  fails the save. Search does not cover CV text yet (`/api/search` has no
+  `include_cv`): searching CVs is T6, to be asked about first. There is no
+  JD-CV keyword match (dropped 2026-12-22).
+- **Unexpected errors** (e.g. a file OneDrive holds) are logged with their
+  traceback in the tracker's terminal; the page gets a generic JSON 500
+  (`code: internal`) with the usual security headers, never the exception
+  text, which can hold paths.
 - **`report.html`** (phone, TRACKER_SPEC 9.1) is inert: inline CSS, no
   script, no images or fonts, a CSP meta tag with `default-src 'none'`, every
   text escaped, the JD as plain text in `<details>`. Notes, contacts and CV
@@ -577,4 +583,6 @@ Decisions made while building, that change what you see:
 - **`--data-folder`** applies to that launch only; it is saved only if you
   then save Settings on a first run.
 - **Backups** (`POST /api/backup`, Settings → Backup now): a zip of the data
-  folder without `backups/`, in `backups/`; the last 10 are kept.
+  folder without `backups/`, in `backups/`; the last 10 are kept. Symlinks
+  and directory junctions are skipped (a junction pointing back up the tree
+  would recurse); OneDrive cloud-only files are included.
