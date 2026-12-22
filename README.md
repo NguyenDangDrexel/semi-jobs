@@ -271,6 +271,294 @@ last 30 days and `feed.xml` is an RSS feed of new postings.
   the URL wins), including the personal "saved only" / "hide applied" choices,
   which are never put in the URL; `semi-jobs:marks:v1` holds the Saved /
   Applied marks per job.
+- **Export my marks** (footer button): downloads
+  `semi-jobs-marks-YYYY-MM-DD.json`, the job IDs you marked Saved or Applied
+  in this browser. The file is built in the page: no network request is
+  made and nothing leaves the browser. Import it in the tracker
+  (Settings → Import marks).
+- **Tracker mode** appears only when the page is served by
+  `python -m apptracker` on your own computer (127.0.0.1); it runs only
+  locally and never on the public site, which makes no tracker requests.
+  See [Tracker](#tracker).
+
+## Tracker
+
+A private application tracker for this job list. For each job you can set a
+status (Saved, Applied, Assessment, Interview, Offer, Rejected, Withdrawn,
+No response) and, when you apply, keep the job description and the exact CV
+you sent. It runs only on your own computer: `python -m apptracker` starts a
+small local server at `http://127.0.0.1:8766/` (or the next free port) that
+shows this same site with the tracker added. The public site never shows any
+of it.
+
+**Your personal data never goes into the repo.** Applications, CVs, job
+descriptions and notes live in your data folder (`Documents/JobApplications`,
+or the folder you choose), which must be outside this repo; the tracker
+refuses a folder inside it. Its settings and search index live in your
+user's app-data folder (`%LOCALAPPDATA%\apptracker` on Windows,
+`~/Library/Application Support/apptracker` on macOS). None of it is ever
+committed, pushed or published, and the tracker never writes to `site/data/`
+or `state/`.
+
+### Installing
+
+Once, in the repo folder, with the venv from [Running locally](#running-locally):
+
+| | Windows | macOS |
+|---|---|---|
+| Install | `.venv\Scripts\python -m pip install -r requirements.txt -r requirements-tracker.txt` | `.venv/bin/python -m pip install -r requirements.txt -r requirements-tracker.txt` |
+| Make the launcher runnable | nothing to do | `chmod +x "Start Tracker.command"` |
+
+### Starting it
+
+- **Double-click the launcher:** `Start Tracker.bat` on Windows,
+  `Start Tracker.command` on macOS (the first time, macOS may ask you to
+  confirm: right-click it, then Open). It uses the repo's `.venv` when there
+  is one, starts the tracker and opens your browser. If the tracker
+  requirements are missing, it says so and shows the `pip install` command
+  to run; on any error the window stays open so you can read it.
+- **Or from a terminal:** `python -m apptracker` (with the venv active).
+  Options: `--port N` (first port to try), `--no-browser`, and
+  `--data-folder PATH` (use that folder for this run only).
+- Keep the launcher window open while you use the tracker; closing the
+  browser tab does not stop it. See [Quitting](#quitting).
+
+### First run
+
+The page asks for two things:
+
+- **Data folder:** where your applications are kept. The default is
+  `Documents/JobApplications`; choose another folder if you like. If it is
+  in OneDrive, Dropbox or Google Drive, it syncs, and you can read the phone
+  report there (see [On your phone](#on-your-phone)).
+- **Published site URL:** `https://nguyendangdrexel.github.io/semi-jobs/`,
+  used only by "Load from my published site" on a second computer.
+
+The job list itself comes from the main `semi-jobs` checkout's
+`site/data/jobs.json`, which the daily scrape refreshes every morning.
+
+### Setting a status
+
+Every row of the Full-time, Intern and All tables gets a status dropdown
+(empty means not tracked). Every change is saved with the date and time in
+the application's history.
+
+- **Saved** creates the application and fetches the job description right
+  away, because postings often close before you apply. If the fetch fails,
+  the application is still created and marked **JD missing**, with Fetch and
+  Paste buttons.
+- **Applied** opens the Applied panel (next section).
+- **Interview** asks for an optional date and time; it appears in Needs
+  attention and in the calendar export.
+- New filters: "Hide jobs I've applied to", "Only tracked jobs" and status.
+  In tracker mode the site's own Saved/Applied marks and their filters are
+  hidden, so there is only one system.
+
+### Applying
+
+Choose **Applied** on the job's row. In the Applied panel:
+
+1. **Check the job description.** It is fetched for Workday, Greenhouse,
+   Lever and Ashby postings (or shown, if it was saved at Saved time). Read
+   it and correct it if needed. For other companies, or when the fetch
+   fails, paste it into the box.
+2. **Drop your CV** anywhere on the panel, or click to choose the file:
+   PDF, Word (.docx, .doc), RTF, ODT, TXT or Markdown, up to 20 MB. The file
+   is copied; your original is never moved or changed. If you used the same
+   file before, the panel says so ("Same CV as used for 4 other
+   applications"). Add a cover letter or other files the same way and pick
+   their type.
+3. Fill in the date applied (today by default) and, if you like, notes, a
+   contact and a follow-up date.
+4. **Save** with the button or Ctrl+Enter (Cmd+Enter on a Mac).
+
+Each application becomes a normal folder in your data folder,
+`applications/<date>_<company>_<title>_<id>/`, with `application.json`, the
+job description (`job_description.md`) and the copied files (`cv - <your
+file name>`). It is kept when the posting closes. Jobs the scraper does not
+cover can be added by hand with **Add manually**; the **CVs** view lists
+each distinct CV file with the applications that used it.
+
+### My applications and Needs attention
+
+The **My applications** tab lists every tracked job: date applied, company,
+title, status, CV used, follow-up, and a "Posting closed" badge when the
+posting is gone. Click a column to sort (newest applied first by default),
+filter by status and dates, and see the counts per status at the top.
+Click an application to open it: job description (with Copy), CV preview,
+history and notes, plus Edit, Open folder, Open CV, Add file and Delete
+(Delete moves the folder to `trash/` in the data folder).
+
+**Needs attention** is shown first:
+
+- follow-ups due today or earlier;
+- Applied or Assessment with no change for 21 days (change the number in
+  Settings), each with **Mark No response** and **Snooze 7 days**;
+- interviews in the next 7 days;
+- saved jobs whose posting closed.
+
+When a tracked posting closes and a similar job from the same company
+appears, the application shows **Possible repost** with "Link to the new
+posting". Nothing is linked unless you click it.
+
+### Search
+
+Type in the search box of My applications. It finds applications by any
+word in the company, title, notes or saved job description, and highlights
+the matches. (Text inside CVs is not searched.)
+
+### Backups
+
+**Settings → Back up now** zips the whole data folder (without old backups)
+into `backups/` inside it. The last 10 backups are kept; older ones are
+deleted. They sit in the same folder, so copy one elsewhere now and then if
+you want a copy that survives losing the folder.
+
+### Exports: CSV and calendar
+
+- **Settings → Export CSV:** one row per application, for a spreadsheet.
+  Tick the option to include the job description text.
+- **Settings → Export calendar (.ics):** writes `calendar.ics` into the data
+  folder with your interviews and follow-up dates. Import it into any
+  calendar app. Nothing is sent anywhere.
+
+### On your phone
+
+The tracker itself stays on your computer. After every change, and when it
+starts, it writes `report.html` into the data folder: a read-only page with
+Needs attention, your applications by status (company, title, dates, posting
+link, CV name) and the saved job descriptions in sections you can open. If
+the data folder is in OneDrive, open the OneDrive app on your phone, go to
+the data folder and tap `report.html` (Dropbox and Google Drive work the
+same way). It contains no CV contents, notes or contacts, and makes no
+network requests.
+
+### Moving the data folder
+
+The tracker never moves your files itself. To move them:
+
+1. **Quit** the tracker.
+2. Move the whole data folder (with Explorer or Finder) to its new place.
+3. Start the tracker, open **Settings**, enter the new path as the data
+   folder and save.
+
+The tracker then reads the applications from the new place and updates its
+search index. Before switching it checks that every application, file and
+trash name still fits the 260-character path limit of Windows at the new
+location; if some do not, it refuses and says how many are too long, so
+choose a shorter path. A folder inside the repo, a folder that contains the
+repo, and paths longer than 131 characters are refused too. If you enter a
+new path without moving anything, the tracker starts with an empty folder
+there and leaves the old one as it was; set the old path again to get back
+to it.
+
+### Importing marks from the public site
+
+Saved/Applied marks you made on the public site live only in that browser.
+To bring them over: on the public site, click **Export my marks** in the
+footer (it downloads `semi-jobs-marks-YYYY-MM-DD.json`); then in the tracker,
+**Settings → Import marks** and choose that file. It creates Saved and
+Applied applications for those jobs, never changes or duplicates ones you
+already track, and lists job IDs it could not find.
+
+### Quitting
+
+Click **Quit** in the page, or press Ctrl+C in the launcher window. Any
+pending report update is written before it stops. Start it again with the
+launcher or `python -m apptracker`.
+
+### Design notes
+
+- **Data folder default** is `<Documents>/JobApplications`, where Documents
+  is the OS's own Documents folder (if that folder is synced, e.g. by
+  OneDrive, `report.html` syncs to the phone too). No personal path is
+  written in the repo.
+- **Refused data folders:** any folder inside a git checkout (this repo, its
+  worktree, or any folder with a `.git` in it or above it), any folder that
+  *contains* the repo (its parent: backups would zip the code and `.venv`),
+  and paths longer than 131 characters. Windows limits full paths to 260
+  characters unless long paths are enabled, and the tracker needs up to 128
+  characters inside the folder (`trash\<folder>\<file>`); file names are
+  shortened to fit the room left. Lengths are counted as Windows counts them
+  (UTF-16 units: a character such as "𠜎" counts 2).
+- **Delete and remove-file are one rename**, never copy + delete. If Word,
+  Acrobat or OneDrive holds a file open, nothing changes and the tracker says
+  to close the file and try again.
+- **Folder names** are fixed at creation (`<date saved/applied>_<company>_<title>_<id4>`,
+  ≤ 60 characters, letters with accents kept, emoji and Windows-forbidden
+  characters dropped). Changing the status later does not rename the folder.
+- **Posting closed** is only claimed when the job is in `closed.json` or
+  missing from a *non-empty* `jobs.json`; a failed or empty job list never
+  marks records closed.
+- **Snooze** (today + 7 days) hides follow-up, stale and "saved posting
+  closed" items; upcoming interviews are never hidden.
+- **Repost hint** compares titles word by word, ignoring order, case,
+  punctuation, accents and req-id-like tokens (`JR108640`, `R12345`,
+  `2026-10432`). "Process Engineer - Photo" vs "... - Etch" is not a match.
+- **Marks file** (public site "Export my marks" → tracker "Import marks"):
+  `{"version": 1, "marks": {"<job_id>": {"saved": bool, "applied": bool}}}`;
+  a `YYYY-MM-DD` string counts as true and becomes the record's date. Import
+  never changes existing records and lists unknown job IDs.
+- **CSV export** prefixes cells starting with `= + - @` with `'` so a
+  spreadsheet does not run them as formulas.
+- **Local server** (`python -m apptracker`, T3): binds 127.0.0.1 only, port
+  8766 or the next free one. A random token per launch is injected into the
+  page and must come back in the `X-Tracker-Token` header on every `/api`
+  call (reads too) and every non-GET; it is never put in a URL or cookie, so
+  the page fetches files with the header and shows them from Blob URLs. The
+  Host header must be `127.0.0.1:<port>` or `localhost:<port>` (DNS
+  rebinding), and a non-GET `Origin`, if sent, must be the same origin.
+- **No file is served as HTML** from the tracker's origin: PDFs inline as
+  `application/pdf`, everything else as a download, always with `nosniff` and
+  `Content-Security-Policy: sandbox`. The saved `job_description.html` is
+  never served; .docx previews are plain text blocks (mammoth, images dropped).
+- **Uploads** are capped while being read (20 MB + 1 MB form overhead): an
+  oversized body gets 413 before anything is written. Type = extension
+  allow-list + magic bytes.
+- **CV text** is read in a separate process with a 20 s limit and stored in
+  the local search index. An unreadable or slow file gives a note and never
+  fails the save. Search does not cover CV text yet (`/api/search` has no
+  `include_cv`): searching CVs is T6, to be asked about first. There is no
+  JD-CV keyword match (dropped 2026-12-22).
+- **Job descriptions** (scraper/jd.py) are stored as Markdown meant for text
+  display or a renderer with HTML off. All JD text is backslash-escaped
+  (`\ ` [ ] < ~ |`, entities, `*`, `_`), links only for http(s)/mailto
+  targets, no images; code is kept as code only when it holds no `<`, `[`
+  or `]` and is not in a table cell. A conservative check that does not trust
+  fences or code spans falls back to escaped plain text, so even a renderer
+  with HTML on gets no live HTML. Search indexes the JD without the escapes.
+- **Unexpected errors** (e.g. a file OneDrive holds) are logged with their
+  traceback in the tracker's terminal; the page gets a generic JSON 500
+  (`code: internal`) with the usual security headers, never the exception
+  text, which can hold paths.
+- **`report.html`** (phone, TRACKER_SPEC 9.1) is inert: inline CSS, no
+  script, no images or fonts, a CSP meta tag with `default-src 'none'`, every
+  text escaped, the JD as plain text in `<details>`. Notes, contacts and CV
+  contents stay out (only the CV's name). It is rewritten about 1 s after a
+  change and on startup, and only when its content changed (hash in a
+  trailing comment), so the sync client does not upload it on every start.
+- **`--data-folder`** applies to that launch only; it is saved only if you
+  then save Settings on a first run.
+- **Backups** (`POST /api/backup`, Settings → Back up now): a zip of the data
+  folder without `backups/`, in `backups/`; the last 10 are kept. Symlinks
+  and directory junctions are skipped (a junction pointing back up the tree
+  would recurse); OneDrive cloud-only files are included.
+- **Moving the data folder** is never done by the tracker: a copy-then-delete
+  across drives or into a sync folder can fail halfway. Settings only
+  switches folders, after checking that every name under the current and the
+  new folder's `applications/`, `trash/` and `backups/` fits 259 UTF-16 units
+  under the new path (`storage.check_move_target`); otherwise it refuses with
+  the count (`code: paths_too_long`). A folder that cannot be listed also
+  refuses, since a partial list could miss a long name.
+- **Launchers** (`Start Tracker.bat`, `Start Tracker.command`) use the repo's
+  `.venv` if present (else `py -3`/`python`, or `python3`), check Python
+  3.11+ and the tracker requirements before starting, and wait for a key on
+  every error. The .bat has no labels or `goto`, because `.gitattributes`
+  checks text files out with LF endings and cmd.exe mis-reads labels in LF
+  batch files. There is no desktop shortcut (the spec says to ask first).
+- **Untracked → Interview** in one step: `POST /api/applications` accepts
+  `interview_at`, so the record starts with one history entry that carries
+  the interview time.
 
 ## Daily update on the laptop
 
@@ -519,78 +807,4 @@ Decisions made while building, that change what you see:
 - Rows render 100 at a time ("Show more"); the search is debounced.
 - All data is inserted as text, never as HTML.
 
-**Tracker (branch `tracker`, TRACKER_SPEC.md)**
-- **Data folder default** is `<Documents>/JobApplications`, where Documents
-  is the OS's own Documents folder (if that folder is synced, e.g. by
-  OneDrive, `report.html` syncs to the phone too). No personal path is
-  written in the repo.
-- **Refused data folders:** any folder inside a git checkout (this repo, its
-  worktree, or any folder with a `.git` in it or above it), any folder that
-  *contains* the repo (its parent: backups would zip the code and `.venv`),
-  and paths longer than 131 characters. Windows limits full paths to 260
-  characters unless long paths are enabled, and the tracker needs up to 128
-  characters inside the folder (`trash\<folder>\<file>`); file names are
-  shortened to fit the room left. Lengths are counted as Windows counts them
-  (UTF-16 units: a character such as "𠜎" counts 2).
-- **Delete and remove-file are one rename**, never copy + delete. If Word,
-  Acrobat or OneDrive holds a file open, nothing changes and the tracker says
-  to close the file and try again.
-- **Folder names** are fixed at creation (`<date saved/applied>_<company>_<title>_<id4>`,
-  ≤ 60 characters, letters with accents kept, emoji and Windows-forbidden
-  characters dropped). Changing the status later does not rename the folder.
-- **Posting closed** is only claimed when the job is in `closed.json` or
-  missing from a *non-empty* `jobs.json`; a failed or empty job list never
-  marks records closed.
-- **Snooze** (today + 7 days) hides follow-up, stale and "saved posting
-  closed" items; upcoming interviews are never hidden.
-- **Repost hint** compares titles word by word, ignoring order, case,
-  punctuation, accents and req-id-like tokens (`JR108640`, `R12345`,
-  `2026-10432`). "Process Engineer - Photo" vs "... - Etch" is not a match.
-- **Marks file** (public site "Export my marks" → tracker "Import marks"):
-  `{"version": 1, "marks": {"<job_id>": {"saved": bool, "applied": bool}}}`;
-  a `YYYY-MM-DD` string counts as true and becomes the record's date. Import
-  never changes existing records and lists unknown job IDs.
-- **CSV export** prefixes cells starting with `= + - @` with `'` so a
-  spreadsheet does not run them as formulas.
-- **Local server** (`python -m apptracker`, T3): binds 127.0.0.1 only, port
-  8766 or the next free one. A random token per launch is injected into the
-  page and must come back in the `X-Tracker-Token` header on every `/api`
-  call (reads too) and every non-GET; it is never put in a URL or cookie, so
-  the page fetches files with the header and shows them from Blob URLs. The
-  Host header must be `127.0.0.1:<port>` or `localhost:<port>` (DNS
-  rebinding), and a non-GET `Origin`, if sent, must be the same origin.
-- **No file is served as HTML** from the tracker's origin: PDFs inline as
-  `application/pdf`, everything else as a download, always with `nosniff` and
-  `Content-Security-Policy: sandbox`. The saved `job_description.html` is
-  never served; .docx previews are plain text blocks (mammoth, images dropped).
-- **Uploads** are capped while being read (20 MB + 1 MB form overhead): an
-  oversized body gets 413 before anything is written. Type = extension
-  allow-list + magic bytes.
-- **CV text** is read in a separate process with a 20 s limit and stored in
-  the local search index. An unreadable or slow file gives a note and never
-  fails the save. Search does not cover CV text yet (`/api/search` has no
-  `include_cv`): searching CVs is T6, to be asked about first. There is no
-  JD-CV keyword match (dropped 2026-12-22).
-- **Job descriptions** (scraper/jd.py) are stored as Markdown meant for text
-  display or a renderer with HTML off. All JD text is backslash-escaped
-  (`\ ` [ ] < ~ |`, entities, `*`, `_`), links only for http(s)/mailto
-  targets, no images; code is kept as code only when it holds no `<`, `[`
-  or `]` and is not in a table cell. A conservative check that does not trust
-  fences or code spans falls back to escaped plain text, so even a renderer
-  with HTML on gets no live HTML. Search indexes the JD without the escapes.
-- **Unexpected errors** (e.g. a file OneDrive holds) are logged with their
-  traceback in the tracker's terminal; the page gets a generic JSON 500
-  (`code: internal`) with the usual security headers, never the exception
-  text, which can hold paths.
-- **`report.html`** (phone, TRACKER_SPEC 9.1) is inert: inline CSS, no
-  script, no images or fonts, a CSP meta tag with `default-src 'none'`, every
-  text escaped, the JD as plain text in `<details>`. Notes, contacts and CV
-  contents stay out (only the CV's name). It is rewritten about 1 s after a
-  change and on startup, and only when its content changed (hash in a
-  trailing comment), so the sync client does not upload it on every start.
-- **`--data-folder`** applies to that launch only; it is saved only if you
-  then save Settings on a first run.
-- **Backups** (`POST /api/backup`, Settings → Backup now): a zip of the data
-  folder without `backups/`, in `backups/`; the last 10 are kept. Symlinks
-  and directory junctions are skipped (a junction pointing back up the tree
-  would recurse); OneDrive cloud-only files are included.
+**Tracker**: see [Tracker → Design notes](#design-notes).

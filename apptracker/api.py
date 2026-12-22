@@ -46,13 +46,20 @@ and try again"), 413 too large, 415 file type.
                                    data_folder_override, default_data_folder, jobs_dir,
                                    jobs_loaded, jobs_count, closed_count, index_mode}
   PUT|POST /api/settings          {data_folder?, pages_url?, statuses?, stale_days?,
-                                   jobs_data_dir?} -> same as GET (first run: POST)
+                                   jobs_data_dir?} -> same as GET (first run: POST).
+                                   A new data_folder is only switched to, never moved
+                                   into: 400 code paths_too_long {count, longest} when
+                                   names under the current or the new folder's
+                                   applications/, trash/, backups/ would exceed 259
+                                   UTF-16 units there (storage.check_move_target)
   GET  /api/applications          {applications: [view], counts{status: n}, statuses,
                                    jobs_loaded}
   POST /api/applications          {job_id, status?="Saved", fetch_jd?=true,
                                    jd?{markdown|text}, fields?{date_applied, notes,
-                                   contact, follow_up}, note?, job?{...}}
-                                   -> 201 {application, jd}
+                                   contact, follow_up}, note?, interview_at?, job?{...}}
+                                   -> 201 {application, jd}. interview_at (only with
+                                   status Interview, YYYY-MM-DDTHH:MM) goes on the one
+                                   creating history entry
   POST /api/applications/manual   {company, title, url?, location?, status?="Applied",
                                    jd?{markdown|text}, fields?, note?}
                                    -> 201 {application, jd}
@@ -1057,11 +1064,24 @@ class Tracker:
             raise ApiError(400, f"unknown status {status!r}")
         return status
 
+    @staticmethod
+    def _interview_at_for_create(status: str, value: Any) -> str | None:
+        """interview_at on POST /api/applications: same rules as the status route."""
+        if value in (None, ""):
+            return None
+        if status != "Interview":
+            raise ApiError(400, "interview_at is only allowed with status Interview")
+        if not isinstance(value, str) or len(value) < 16 or parse_datetime(value) is None:
+            raise ApiError(400, "interview_at must be a date-time (YYYY-MM-DDTHH:MM)")
+        return value
+
     def create(self, data: dict) -> dict:
-        _only(data, ("job_id", "job", "status", "fetch_jd", "jd", "fields", "note"))
+        _only(data, ("job_id", "job", "status", "fetch_jd", "jd", "fields", "note",
+                     "interview_at"))
         store = self.need_store()
         job_id = _text(data.get("job_id"), "job_id", max_len=300, required=True)
         status = self._check_status(data.get("status") or "Saved")
+        iv = self._interview_at_for_create(status, data.get("interview_at"))
         fields = _fields(data.get("fields"))
         note = _text(data.get("note"), "note", max_len=2000)
         md = jd_input(data["jd"]) if data.get("jd") is not None else None
@@ -1069,6 +1089,12 @@ class Tracker:
         on = parse_day(fields.get("date_applied")) if status not in ("Saved", "Withdrawn") else None
         rec = store.create_from_job(job, status=status, on=on, note=note)
         try:
+            if iv:
+                # Untracked -> Interview in one step: the creating entry carries the
+                # time, so the history has one entry, as set_status would write it.
+                def add_interview(r: dict, _folder: Path) -> None:
+                    r["status_history"][0]["interview_at"] = iv
+                store._mutate(rec["id"], add_interview)
             jd_info = self._jd_after_create(rec["id"], job, md, data.get("fetch_jd", True) is not False)
             if fields:
                 store.update(rec["id"], **fields)
@@ -1400,6 +1426,26 @@ class Tracker:
                 "index_mode": (None if self.index is None else
                                "fts5" if self.index.fts else "like")}
 
+    def _check_move(self, folder: Path) -> None:
+        """A changed data folder: every existing name must fit Windows' path limit there.
+
+        Checks the current data folder's names (about to be moved there) and the
+        new folder's own names (already moved), each re-rooted at the new path.
+        Only validates; the tracker never moves the folder (README "Moving the
+        data folder"). Nothing is checked when the folder does not change."""
+        old = self.store.root if self.store is not None else None
+        same = old is not None and os.path.normcase(str(old)) == os.path.normcase(str(folder))
+        if same:
+            return
+        sources = list(dict.fromkeys(p for p in (old, folder) if p is not None and p.is_dir()))
+        try:
+            storage.check_move_target(folder, sources)
+        except storage.PathsTooLong as e:
+            raise ApiError(400, str(e), code="paths_too_long", count=e.count,
+                           longest=e.longest[1]) from None
+        except storage.DataFolderError as e:
+            raise ApiError(400, str(e), code="invalid") from None
+
     def put_settings(self, data: dict) -> dict:
         """Validate, check the data folder is usable, save, reopen. 400 on any bad value."""
         _only(data, SETTINGS_KEYS)
@@ -1419,6 +1465,7 @@ class Tracker:
                 if not folder.exists() and not folder.parent.is_dir():
                     raise ApiError(400, f"the folder above {folder.name!r} does not exist: "
                                         f"{folder.parent}")
+                self._check_move(folder)
                 try:
                     Store(clean.data_folder, clock=self.clock, statuses=clean.statuses)
                 except OSError as e:

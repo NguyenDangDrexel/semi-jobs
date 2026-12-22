@@ -11,8 +11,9 @@ and design decisions: README.md.
 - `.venv/Scripts/python -m scraper --only Micron` — one company (others keep their data)
 - `.venv/Scripts/python -m scraper [--no-details]` — full run, writes site/data/ and state/
 - `.venv/Scripts/python -m http.server 8000 -d site` — preview (file:// does not work)
-- `.venv/Scripts/python -m apptracker [--no-browser] [--data-folder P]` — the local
-  application tracker (branch `tracker`; needs requirements-tracker.txt)
+- `.venv/Scripts/python -m apptracker [--no-browser] [--port N] [--data-folder P]` —
+  the local application tracker (branch `tracker`; needs requirements-tracker.txt);
+  double-click launchers `Start Tracker.bat` / `Start Tracker.command` pass args through
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\daily_update.ps1 [-Force]`
   — publish a refresh (scrape + commit + push); or
   `Start-ScheduledTask -TaskName "semi-jobs daily update"`
@@ -92,6 +93,10 @@ and design decisions: README.md.
   containing the repo/main checkout, and paths > `MAX_DATA_FOLDER_LEN` (131,
   Windows 260-char limit). Delete/remove-file are one `os.rename`
   (`move_no_copy`), never copy+delete; a locked file raises `FileInUse`.
+  `check_move_target(new_root, sources)` / `paths_too_long`: every name under
+  applications/, trash/, backups/ must fit `WIN_MAX_PATH` (wlen) under a new
+  data folder (raises `PathsTooLong`; an unlistable folder raises too). The
+  tracker never moves the data folder; README "Moving the data folder".
   tests/conftest.py points `APPTRACKER_HOME` at tmp_path for every test.
 - `apptracker/index.py` — `Index(db_path, cv_text_fn=...)`: FTS5 (LIKE
   fallback); `sync(store)` on startup, `index_one` after edits, `rebuild`.
@@ -112,14 +117,23 @@ and design decisions: README.md.
   127.0.0.1/localhost:<port>, same Origin on non-GET, `X-Tracker-Token` on
   every /api call and non-GET. `Tracker` holds the Store/Index/settings;
   tests inject clock, jd_fetch, cv_extract, opener, report_delay=0.
+  POST /api/applications takes `interview_at` (Interview only: one history
+  entry). PUT /api/settings with a changed data_folder runs
+  `storage.check_move_target` (400 `paths_too_long`).
 - `apptracker/report.py` — `<data folder>/report.html` for the phone:
   `build_html` (pure), `generate`, `Debouncer` (1 s; flushed on stop).
 - `apptracker/__main__.py` — `python -m apptracker [--port N] [--no-browser]
   [--data-folder P]`: uvicorn on 127.0.0.1 only, prints the URL (never the
   token); stop with Ctrl+C or `POST /api/quit`. Live checks: set
   `APPTRACKER_HOME` and `--data-folder` to temp folders, never the real ones.
+- `Start Tracker.bat` / `Start Tracker.command` (repo root): .venv python if
+  present, check Python 3.11+ and the requirements, `-m apptracker`, pause on
+  errors. The .bat has no labels/goto (.gitattributes gives it LF endings);
+  the .command is LF with the git exec bit. No desktop shortcut (spec: ASK).
+- User docs: README "Tracker" (usage first, then Design notes).
 - Tests: tests/test_tracker_*.py (tmp_path only, generated sample files);
-  test_tracker_privacy.py fails if tracker data is ever tracked by git.
+  test_tracker_privacy.py fails if tracker data is ever tracked by git;
+  test_tracker_t5.py: launchers, interview_at on create, move check, README.
 
 ## Adding a company
 1. Add an entry to config/companies.yaml (workday: host/tenant/site[/facets];

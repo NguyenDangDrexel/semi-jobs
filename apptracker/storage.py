@@ -265,6 +265,96 @@ def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None)
     return p
 
 
+class PathsTooLong(DataFolderError):
+    """Existing names would exceed the Windows path limit under a new data folder.
+
+    `.count` paths are too long; `.longest` is (relative path, full length).
+    """
+
+    def __init__(self, new_root: Path, too_long: list[tuple[str, int]]):
+        self.count = len(too_long)
+        self.longest = too_long[0]
+        rel, units = self.longest
+        super().__init__(
+            f"cannot use {new_root}: {self.count} existing "
+            f"{'path' if self.count == 1 else 'paths'} in the data folder would be longer "
+            f"than Windows allows ({WIN_MAX_PATH + 1} characters) there; the longest would "
+            f"be {units} characters ({rel}). Choose a folder with a shorter path, or "
+            f"shorten those folder and file names first.")
+
+
+MOVE_CHECK_DIRS = (APPLICATIONS, TRASH, BACKUPS)
+
+
+def _entry_is_link(entry: os.DirEntry) -> bool:
+    """A symlink or a Windows directory junction: listed, never walked into."""
+    if entry.is_symlink():
+        return True
+    if hasattr(entry, "is_junction"):                       # Python 3.12+
+        return entry.is_junction()
+    tag = getattr(entry.stat(follow_symlinks=False), "st_reparse_tag", 0)
+    return bool(tag) and tag == 0xA0000003                  # IO_REPARSE_TAG_MOUNT_POINT
+
+
+def relative_paths(root: str | os.PathLike) -> list[str]:
+    """Every folder and file under root's applications/, trash/ and backups/,
+    as paths relative to root. Links and junctions are listed, not followed.
+
+    A folder that cannot be listed raises DataFolderError: a partial list
+    would let a too-long path through the move check.
+    """
+    root = Path(root)
+    out: list[str] = []
+    stack = [Path(d) for d in MOVE_CHECK_DIRS if (root / d).is_dir()]
+    while stack:
+        rel_dir = stack.pop()
+        try:
+            with os.scandir(root / rel_dir) as it:
+                entries = list(it)
+        except OSError as e:
+            raise DataFolderError(f"could not read {root / rel_dir}: {e}") from None
+        out.append(str(rel_dir))
+        for entry in entries:
+            rel = rel_dir / entry.name
+            out.append(str(rel))
+            try:
+                walk_in = entry.is_dir(follow_symlinks=False) and not _entry_is_link(entry)
+            except OSError as e:
+                raise DataFolderError(f"could not read {root / rel}: {e}") from None
+            if walk_in:
+                out.pop()                     # appended again when the folder is listed
+                stack.append(rel)
+    return out
+
+
+def paths_too_long(new_root: str | os.PathLike,
+                   sources: Iterable[str | os.PathLike]) -> list[tuple[str, int]]:
+    """(relative path, length) for each name under the sources' applications/,
+    trash/ and backups/ whose full path under new_root would exceed
+    WIN_MAX_PATH UTF-16 units (wlen). Longest first; [] when everything fits.
+    Only reads the sources; never creates, moves or changes anything."""
+    new_root = Path(new_root)
+    found: dict[str, int] = {}
+    for src in sources:
+        for rel in relative_paths(src):
+            units = wlen(str(new_root / rel))
+            if units > WIN_MAX_PATH:
+                found[rel] = units
+    return sorted(found.items(), key=lambda kv: (-kv[1], kv[0]))
+
+
+def check_move_target(new_root: str | os.PathLike,
+                      sources: Iterable[str | os.PathLike]) -> None:
+    """Raise PathsTooLong if the sources' names would not fit under new_root.
+
+    Used when Settings changes the data folder: the sources are the current
+    data folder (about to be moved) and the new folder if it already holds
+    data (already moved). The tracker never moves the folder itself."""
+    too_long = paths_too_long(new_root, sources)
+    if too_long:
+        raise PathsTooLong(Path(new_root), too_long)
+
+
 # ---------------------------------------------------------------- names
 
 def wlen(text: str) -> int:
