@@ -80,6 +80,10 @@ class Settings:
     cv_names: dict[str, str] = field(default_factory=dict)
     # Where jobs.json / closed.json are read; empty = the main checkout's site/data.
     jobs_data_dir: str = ""
+    # The data folder the tracker has set up (created or opened). If it is the
+    # configured folder and has gone missing, the tracker reports it instead of
+    # creating a new empty folder there.
+    data_folder_ready: str = ""
     # Unknown keys from the file are kept so newer versions don't lose settings.
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -99,15 +103,25 @@ def defaults() -> Settings:
 
 
 def clean_pages_url(value: Any) -> str:
-    """The published-site URL, normalised to https://host[:port]/path/; "" when empty.
+    """The published-site URL, normalised; "" when empty. One rule, shared with
+    the page's pagesUrl/pagesDataUrl (site/tracker.js), which must accept
+    exactly the same set and give the same result:
 
-    Raises SettingsError unless it is a plain https URL: no user name or
-    password, no backslash, whitespace or control characters, a DNS host name
-    that parses, an optional valid port, a path of ordinary URL characters,
-    and no query or fragment. The result is rebuilt from the parsed parts, so
-    nothing the parser ignored can survive into the CSP or a fetch.
+    1. Trim; empty (or only whitespace) means "not set".
+    2. Refused anywhere: more than 2000 characters, a backslash, whitespace,
+       a control character (U+0000-U+001F, U+007F), "?" or "#".
+    3. Starts with "https://" (any letter case). The rest splits at the first
+       "/" into authority and path (no "/" -> path "/").
+    4. Authority: no "@"; "host" or "host:digits" (empty digits = no port).
+    5. Host: lower-cased, trailing dots removed, then 2+ dot-separated labels
+       of a-z 0-9 "-", each 1-63 characters, not starting or ending with "-",
+       253 characters at most. The last label is not all digits and not "0x"
+       + hex digits, so no IPv4 address in any notation (1.2.3.4, 0x7f.1).
+    6. Port: 1-65535 (0 and larger refused); 443 is dropped.
+    7. Path: "/" followed only by A-Z a-z 0-9 . _ ~ % / -; a "/" is added at
+       the end when missing.
+    Result: "https://" + host + (":" + port unless none or 443) + path.
     """
-    from urllib.parse import urlsplit
     if value is None:
         return ""
     if not isinstance(value, str):
@@ -121,22 +135,25 @@ def clean_pages_url(value: Any) -> str:
         raise SettingsError(bad)
     if "?" in url or "#" in url:
         raise SettingsError("Pages URL cannot have a query (?) or fragment (#)")
-    try:
-        p = urlsplit(url)
-        port = p.port                              # ValueError if not a valid port
-    except ValueError:
-        raise SettingsError(bad) from None
-    if p.scheme.lower() != "https":
+    if url[:8].lower() != "https://":
         raise SettingsError("Pages URL must be an https:// address")
-    if "@" in p.netloc or p.username is not None or p.password is not None:
+    authority, slash, path = url[8:].partition("/")
+    path = "/" + path if slash else "/"
+    if "@" in authority:
         raise SettingsError("Pages URL cannot contain a user name or password")
-    host = (p.hostname or "").rstrip(".")
-    if not _HOST_RE.match(host) or not url.lower().startswith("https://"):
+    m = re.fullmatch(r"([^:]*)(?::([0-9]*))?", authority)
+    if not m:
         raise SettingsError(bad)
+    host = m.group(1).lower().rstrip(".")
+    if not host.isascii() or not _HOST_RE.match(host):
+        raise SettingsError(bad)
+    last = host.rsplit(".", 1)[-1]
+    if last.isdigit() or re.fullmatch(r"0x[0-9a-f]*", last):
+        raise SettingsError("Pages URL must use a host name, not an IP address")
+    port = int(m.group(2)) if m.group(2) else None
     if port is not None and not 1 <= port <= 65535:
         raise SettingsError(bad)
-    path = p.path or "/"
-    if not path.startswith("/") or not _URL_PATH_RE.match(path):
+    if not _URL_PATH_RE.match(path):
         raise SettingsError(bad)
     if not path.endswith("/"):
         path += "/"
@@ -200,9 +217,13 @@ def validate(s: Settings, *, repo_root: Path | None = None) -> Settings:
     if jobs_dir and not Path(jobs_dir).is_absolute():
         raise SettingsError("jobs_data_dir must be an absolute path")
 
+    ready = s.data_folder_ready if isinstance(s.data_folder_ready, str) else ""
+    if ready and not Path(ready).is_absolute():
+        ready = ""
+
     return Settings(data_folder=folder, pages_url=url, statuses=statuses,
                     stale_days=s.stale_days, cv_names=names, jobs_data_dir=jobs_dir,
-                    extra=dict(s.extra or {}))
+                    data_folder_ready=ready, extra=dict(s.extra or {}))
 
 
 def from_json(data: Any) -> Settings:

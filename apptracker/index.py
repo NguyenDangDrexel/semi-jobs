@@ -82,6 +82,45 @@ def _jd_text(md: str) -> str:
     return unescape_markdown(md)
 
 
+# Markdown marks hidden in JD snippets (display only; the indexed text and the
+# matching are unchanged). Line marks keep an FTS "…" in front of them.
+_MD_RULE = re.compile(r"^[ \t]*(?:[-*_][ \t]*){3,}$", re.M)
+_MD_LINE = re.compile(r"^(…?)[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|(?:[-*+]|\d{1,3}[.)])[ \t]+)", re.M)
+_MD_HEADING_TAIL = re.compile(r"[ \t]+#+[ \t]*$", re.M)
+_MD_LINK = re.compile(r"\[([^\]\n]*)\]\((?:[^()\s]|\([^()\s]*\))*\)")
+_MD_LINK_CUT = re.compile(r"\]\([^()\s]*(?:\)|(?=…?$))", re.M)   # URL cut by the snippet window
+_MD_STRONG = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1")
+_MD_EM_STAR = re.compile(r"(?<![\w*])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![\w*])")
+_MD_EM_UNDER = re.compile(r"(?<![\w_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\w_])")
+
+
+def md_plain(text: str) -> str:
+    """Markdown heading, list, quote, rule, link and emphasis marks removed;
+    line breaks kept. For snippets only ("### Qualifications" -> "Qualifications",
+    "- **Support** tools" -> "Support tools"); snake_case and 2*3 stay as they are."""
+    s = _MD_RULE.sub("", text)
+    for _ in range(2):                        # "> - item": a quote holding a list
+        s = _MD_LINE.sub(r"\1", s)
+    s = _MD_HEADING_TAIL.sub("", s)
+    s = _MD_LINK.sub(r"\1", s)
+    s = _MD_LINK_CUT.sub("", s)
+    s = _MD_STRONG.sub(r"\2", s)
+    s = _MD_EM_STAR.sub(r"\1", s)
+    s = _MD_EM_UNDER.sub(r"\1", s)
+    return s.replace("**", "")                # half of a pair cut off by the snippet window
+
+
+def _jd_snippet(marked: str) -> str:
+    """A marked JD snippet without Markdown marks, whitespace collapsed. A match
+    inside a hidden link URL disappears with it; if no match would be left, or
+    the markers would no longer pair up, the snippet is kept as it was."""
+    plain = md_plain(marked)
+    markers = "".join(ch for ch in plain if ch in (_OPEN, _CLOSE))
+    if not re.fullmatch(f"(?:{_OPEN}{_CLOSE})+", markers):
+        plain = marked
+    return re.sub(r"\s+", " ", plain).strip()
+
+
 def _parts(marked: str) -> list[dict]:
     """'a \ue000b\ue001 c' -> [{"text": "a ", "match": False}, {"text": "b", "match": True}, ...]."""
     parts: list[dict] = []
@@ -349,7 +388,7 @@ class Index:
             return self._search_like(tokens, fields, limit)
         out = []
         for row in rows:
-            snippets = [{"field": f, "parts": _parts(s)}
+            snippets = [{"field": f, "parts": _parts(_jd_snippet(s) if f == "jd" else s)}
                         for f, s in zip(fields, row[1:]) if s and _OPEN in s]
             out.append({"id": row[0], "fields": [s["field"] for s in snippets],
                         "snippets": snippets})
@@ -371,6 +410,8 @@ class Index:
             hits = 0
             for f, text in zip(fields, row[1:]):
                 s = _py_snippet(text or "", tokens)
+                if s and f == "jd":
+                    s = _py_snippet(md_plain(text), tokens) or s
                 if s:
                     snippets.append({"field": f, "parts": _parts(s)})
                     hits += sum(len(re.findall(re.escape(t), text.lower())) for t in tokens)

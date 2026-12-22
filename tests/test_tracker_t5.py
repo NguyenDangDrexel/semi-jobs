@@ -526,7 +526,7 @@ def test_readme_labels_match_the_ui():
         assert label in sec or label == "Snooze ", f"README lacks {label!r}"
         assert label in code, f"the UI no longer has {label!r}"
     assert "Snooze 7 days" in sec and "SNOOZE_DAYS = 7" in code.replace("  ", " ")
-    assert "Import N applications" in sec and '"Import " + create.length' in code
+    assert "Import N applications" in sec and re.search(r'"Import " \+ \w', code)
     known = sec[sec.index("### Known limits"):sec.index("### Design notes")]
     for needle in ("3.12.1", "time limit", "seen", "CV"):
         assert needle in known, needle
@@ -623,7 +623,9 @@ def test_csp_ignores_a_stale_bad_pages_url_in_the_settings_file(make_client, env
     env.write_settings(pages_url="https://user:pw@evil.example/")
     c = make_client()
     assert _connect_src(_csp(c)) == ["'self'"]       # fails closed: no extra origin
-    assert c.get("/api/setup-state").json()["configured"] is False   # and says why
+    state = c.get("/api/setup-state").json()
+    assert state["configured"] is True                # not fatal any more
+    assert state["pages_url"] == "" and "was not used" in state["pages_url_error"]
 
 
 def test_statuses_reject_control_characters_and_too_many(client, env, tmp_path):
@@ -670,3 +672,239 @@ def test_settings_refuse_a_new_folder_that_cannot_be_read(client, env, tmp_path,
     assert (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8") == before
     assert not (new / "applications").exists()
     assert len(client.get("/api/applications").json()["applications"]) == 1
+
+
+# ---------------------------------------------------------------- final fixes: missing folder
+
+def _rename(src: Path, dst: Path) -> None:
+    os.rename(src, dst)
+
+
+def test_store_create_false_never_makes_a_missing_folder(tmp_path):
+    gone = tmp_path / "gone"
+    with pytest.raises(storage.DataFolderMissing, match="is missing"):
+        storage.Store(gone, create=False)
+    assert not gone.exists()
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    with pytest.raises(storage.DataFolderMissing, match="applications"):
+        storage.Store(bare, create=False)
+    assert list(bare.iterdir()) == []
+    (bare / "applications").mkdir()
+    store = storage.Store(bare, create=False)             # set up: trash/backups remade
+    assert store.trash_dir.is_dir() and store.backups_dir.is_dir()
+
+
+def test_startup_reports_a_set_up_folder_that_vanished(make_client, env):
+    c = make_client()
+    create(c)
+    assert Path(saved_settings(env)["data_folder_ready"]) == env.data.resolve()
+    moved = env.data.parent / "renamed"
+    c.__exit__(None, None, None)
+    _rename(env.data, moved)
+    c2 = make_client()
+    state = c2.get("/api/setup-state").json()
+    assert state["configured"] is False and state["needs_setup"] is True
+    assert "is missing" in state["setup_error"]
+    assert "choose its new location in Settings" in state["setup_error"]
+    r = c2.get("/api/applications")
+    assert r.status_code == 409 and r.json()["code"] == "setup_required"
+    assert c2.post("/api/applications", json={"job_id": "Micron:JR200001"}).status_code == 409
+    assert not env.data.exists()                        # never recreated
+    _rename(moved, env.data)                            # back (e.g. sync finished)
+    assert c2.get("/api/setup-state").json()["configured"] is True
+    assert len(c2.get("/api/applications").json()["applications"]) == 1
+
+
+def test_a_folder_vanishing_while_running_is_not_recreated(make_client, env):
+    c = make_client()
+    create(c)
+    moved = env.data.parent / "renamed"
+    _rename(env.data, moved)
+    r = c.post("/api/applications", json={"job_id": "Micron:JR200001"})
+    assert r.status_code == 409 and r.json()["code"] == "setup_required"
+    assert "is missing" in r.json()["setup_error"]
+    assert c.post("/api/backup").status_code == 409
+    c.__exit__(None, None, None)                        # stop flushes the report
+    assert not env.data.exists()
+    assert {"applications", "backups", "trash"} <= {p.name for p in moved.iterdir()}
+
+
+def test_a_missing_applications_folder_counts_as_missing(make_client, env):
+    c = make_client()
+    create(c)
+    shutil.rmtree(env.data / "applications")
+    r = c.get("/api/applications")
+    assert r.status_code == 409 and "applications" in r.json()["setup_error"]
+    assert not (env.data / "applications").exists()
+
+
+def test_data_folder_on_the_command_line_may_create_it(make_client, env, tmp_path):
+    target = tmp_path / "Cmdline" / "JobApplications"
+    env.write_settings(data_folder_ready=str(target))   # even if it was set up before
+    c = make_client(data_folder=str(target))
+    assert c.get("/api/setup-state").json()["configured"] is True
+    assert (target / "applications").is_dir()
+
+
+def test_a_legacy_settings_file_is_marked_once_its_folder_opens(make_client, env):
+    assert "data_folder_ready" not in saved_settings(env)
+    c = make_client()
+    assert c.get("/api/setup-state").json()["configured"] is True
+    assert Path(saved_settings(env)["data_folder_ready"]) == env.data.resolve()
+
+
+# ---------------------------------------------------------------- final fixes: stale Pages URL
+
+@pytest.mark.parametrize("stale", ["https://good.github.io/semi-jobs/?v=1",
+                                   "https://good.github.io/a;b/", "http://good.github.io/"])
+def test_a_stale_pages_url_is_not_fatal(make_client, env, tmp_path, stale):
+    env.write_settings(pages_url=stale)
+    for kw in ({}, {"data_folder": str(tmp_path / "Override" / "JobApplications")}):
+        c = make_client(**kw)
+        state = c.get("/api/setup-state").json()
+        assert state["configured"] is True, state
+        assert state["setup_error"] is None and state["pages_url"] == ""
+        assert stale in state["pages_url_error"]
+        view = c.get("/api/settings").json()
+        assert view["settings"]["pages_url"] == "" and view["pages_url_error"]
+        assert _connect_src(_csp(c)) == ["'self'"]
+    assert saved_settings(env)["pages_url"] == stale    # kept for the user to see
+    c = make_client()
+    assert c.put("/api/settings", json={"stale_days": 9}).status_code == 200
+    assert c.put("/api/cvs/" + "a" * 64 + "/name", json={"name": "CV v1"}).status_code == 200
+    r = c.put("/api/settings", json={"pages_url": "https://good.github.io/semi-jobs/"})
+    assert r.status_code == 200 and r.json()["pages_url_error"] is None
+    assert _connect_src(_csp(c)) == ["'self'", "https://good.github.io"]
+
+
+# ---------------------------------------------------------------- final fixes: settings cleanup
+
+def test_save_failure_removes_the_folders_it_made(client, env, tmp_path, monkeypatch):
+    from apptracker import api as api_mod
+    new = tmp_path / "Fresh" / "JobApplications"
+    new.parent.mkdir()
+    before = (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8")
+
+    def broken_save(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(api_mod.st, "save", broken_save)
+    r = client.put("/api/settings", json={"data_folder": str(new)})
+    assert r.status_code == 400 and r.json()["code"] == "save_failed", r.text
+    assert not new.exists()                             # root and subfolders removed
+    assert (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8") == before
+
+
+def test_save_failure_keeps_a_folder_that_existed(client, env, tmp_path, monkeypatch):
+    from apptracker import api as api_mod
+    new = tmp_path / "Existing"
+    new.mkdir()
+    (new / "my notes.txt").write_text("keep me", encoding="utf-8")
+    monkeypatch.setattr(api_mod.st, "save", lambda *a, **kw: (_ for _ in ()).throw(OSError("x")))
+    assert client.put("/api/settings", json={"data_folder": str(new)}).status_code == 400
+    assert sorted(p.name for p in new.iterdir()) == ["my notes.txt"]
+
+
+def test_mkdir_failing_partway_leaves_nothing(client, env, tmp_path, monkeypatch):
+    new = tmp_path / "Partial" / "JobApplications"
+    new.parent.mkdir()
+    real = Path.mkdir
+
+    def mkdir(self, *a, **kw):
+        if self == new / "trash":
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "mkdir", mkdir)
+    r = client.put("/api/settings", json={"data_folder": str(new)})
+    monkeypatch.undo()
+    assert r.status_code == 400, r.text
+    assert not new.exists()
+
+
+def test_store_failure_after_creating_removes_the_folders(client, env, tmp_path, monkeypatch):
+    from apptracker import api as api_mod
+    new = tmp_path / "StoreFails" / "JobApplications"
+    new.parent.mkdir()
+    real_store = api_mod.Store
+
+    def store(*a, **kw):
+        if kw.get("create") is False and Path(a[0]) == new.resolve():
+            raise OSError("cannot open")
+        return real_store(*a, **kw)
+    monkeypatch.setattr(api_mod, "Store", store)
+    assert client.put("/api/settings", json={"data_folder": str(new)}).status_code == 400
+    assert not new.exists()
+
+
+def test_remove_created_only_removes_empty_folders(tmp_path):
+    root = tmp_path / "r"
+    created = storage.create_layout(root)
+    assert created == [root, root / "applications", root / "trash", root / "backups"]
+    (root / "applications" / "x.txt").write_text("x", encoding="utf-8")
+    storage.remove_created(created)
+    assert (root / "applications" / "x.txt").is_file()   # not empty: kept, so root kept too
+    assert not (root / "trash").exists() and not (root / "backups").exists()
+    assert storage.create_layout(root) == [root / "trash", root / "backups"]
+
+
+# ---------------------------------------------------------------- final fixes: Pages URL rules
+
+@pytest.mark.parametrize("url", [
+    "https://good.github.io:0/", "https://good.github.io:65536/", "https://0x7f.1/",
+    "https://127.0.0.1/", "https://1.2.3.4:8443/", "https://a.0x/", "https://10.0.0.1./",
+    "https://good.github.io/a;b/", "https://\u00e9xample.com/", "https://@good.github.io/",
+    "https://good.github.io/x'y/", "https://good.github.io:44:3/", "https://good.github.io:+1/",
+])
+def test_pages_url_shared_rule_refuses(url):
+    with pytest.raises(st.SettingsError):
+        st.clean_pages_url(url)
+
+
+@pytest.mark.parametrize("url, clean", [
+    ("https://good.github.io./x", "https://good.github.io/x/"),     # trailing dots dropped
+    ("https://good.github.io:/x", "https://good.github.io/x/"),     # empty port = none
+    ("https://good.github.io:0443/x", "https://good.github.io/x/"),
+    ("https://good.github.io/x//", "https://good.github.io/x//"),   # only a missing "/" added
+    ("https://good.github.io/%2Fx", "https://good.github.io/%2Fx/"),
+    ("https://0x7f.example/", "https://0x7f.example/"),             # a name, not an address
+    ("https://a-b.c0.example:65535/p.q_r~s-t", "https://a-b.c0.example:65535/p.q_r~s-t/"),
+])
+def test_pages_url_shared_rule_accepts(url, clean):
+    assert st.clean_pages_url(url) == clean
+
+
+# ---------------------------------------------------------------- final fixes: snippets
+
+JD_MD = """## Thermal Engineer ##
+
+### Qualifications
+
+- **Support** the packaging team with snake_case scripts
+1. Run [CFD studies](https://example.com/cfd) for *warpage*
+> - quoted qualifications item
+
+---
+"""
+
+
+@pytest.mark.parametrize("use_fts", [True, False])
+def test_jd_snippets_hide_markdown_marks(tmp_path, use_fts):
+    from apptracker.index import Index, fts5_available
+    if use_fts and not fts5_available():
+        pytest.skip("no FTS5")
+    store = storage.Store(tmp_path / "data", clock=Clock())
+    rec = store.create_manual(company="Acme", title="Thermal", status="Applied")
+    store.save_jd(rec["id"], JD_MD, fetched_from="pasted")
+    with Index(tmp_path / "i.sqlite3", use_fts=use_fts) as idx:
+        idx.sync(store)
+        for q, word in (("qualifications", "Qualifications"), ("support", "Support"),
+                        ("warpage", "warpage"), ("cfd", "CFD"), ("snake_case", "snake_case")):
+            hits = idx.search(q)
+            assert [h["id"] for h in hits] == [rec["id"]], q
+            jd = next(sn for sn in hits[0]["snippets"] if sn["field"] == "jd")
+            text = "".join(p["text"] for p in jd["parts"])
+            assert any(p["match"] and p["text"].lower().startswith(word.lower())
+                       for p in jd["parts"]), (q, jd["parts"])
+            for mark in ("##", "**", "- ", "> ", "](", "---", "*warpage*"):
+                assert mark not in text, (q, mark, text)
+        assert idx.search("https") and idx.search("example")   # matching itself unchanged

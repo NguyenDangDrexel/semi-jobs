@@ -340,9 +340,14 @@ The dialog **"Welcome: set up the tracker"** asks for:
 
 Click **Save and continue** (or **Not now** to look around first). The tour
 **"How the tracker works"** follows; close it with **Got it**, and open it
-again any time with Settings → Help → **Show the tour**. If the data folder
-later becomes unusable (removed, renamed, unplugged), the same dialog opens
-as **"Fix the data folder"**.
+again any time with Settings → Help → **Show the tour**.
+
+If the data folder goes missing later (renamed, moved, or not synced yet),
+the tracker never starts a new empty one in its place. It says "The data
+folder … is missing" and offers **Fix the data folder**, which opens the
+same dialog so you can choose the folder's new location. If the folder comes
+back where it was (for example once OneDrive has synced), reload the page
+and the tracker uses it again.
 
 The job list comes from the main `semi-jobs` checkout's
 `site/data/jobs.json`, which the daily scrape refreshes every morning.
@@ -471,8 +476,10 @@ The tracker never moves your files itself. To move them:
 
 1. **Quit** the tracker.
 2. Move the whole data folder (with Explorer or Finder) to its new place.
-3. Start the tracker again, open **Settings → Data folder**, enter the new
-   path, click **Save folder**, then **Use this folder**.
+3. Start the tracker again. It says the data folder is missing, because it
+   is no longer at the old place. Click **Fix the data folder** and enter the
+   new path, or open **Settings → Data folder**, enter it, click **Save
+   folder**, then **Use this folder**.
 
 The tracker then reads the applications from the new place and updates its
 search index. Before switching, it checks that every application, file and
@@ -608,6 +615,28 @@ window works too. Start it again with the launcher or `python -m apptracker`.
   (cmd.exe mis-reads labels in LF batch files); the .bat also has no labels
   or `goto`, so it works even if an editor saves it with LF. There is no
   desktop shortcut (the spec says to ask first).
+- **A missing data folder is never recreated.** The settings record the
+  folder the tracker has set up (`data_folder_ready`). If that folder, or
+  its `applications/` folder, is gone at startup or while running, the
+  tracker reports it as setup_error and writes nothing until it is back or
+  a new folder is chosen. Folders are made only by first-run setup, by Save
+  folder → Use this folder, by `--data-folder`, and (once) for a settings
+  file from before this check whose folder was never opened. If making the
+  folders or saving the settings fails, the empty folders just made are
+  removed again (`os.rmdir`, never a recursive delete).
+- **A stored Pages URL that the current rules refuse** (an older settings
+  file, e.g. with `?v=1`) is not fatal: it is ignored, the page's CSP then
+  allows only the tracker itself, and setup-state and settings report
+  `pages_url_error`. The stored value stays in the file until you save a new
+  address.
+- **Pages URL rule** (`settings.clean_pages_url`): `https://`, a DNS host
+  name (no IP address in any notation, no trailing dot, ASCII only), an
+  optional port 1-65535 (443 dropped), a path of `A-Z a-z 0-9 . _ ~ - /` and
+  `%XX` with no `.`/`..` segments, no `?`, `#`, `@`, backslash, whitespace
+  or control characters; normalised to `https://host[:port]/path/`.
+- **Search snippets** of the job description hide Markdown marks
+  (headings, list bullets, quotes, emphasis, link URLs); the search itself
+  still matches the same text.
 - **Untracked → Interview** in one step: `POST /api/applications` accepts
   `interview_at`, so the record starts with one history entry that carries
   the interview time, written in one save (`Store.create_from_job` /

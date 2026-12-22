@@ -39,9 +39,11 @@ and try again"), 413 too large, 415 file type.
   GET  /                          index.html with the injected config
   GET  /<name>.js|.css|...        site/ files (read-only)
   GET  /data/<file>               jobs.json, closed.json, status.json, feed.xml
-  GET  /api/setup-state           {configured, needs_setup, setup_error, data_folder,
+  GET  /api/setup-state           {configured, needs_setup, setup_error, pages_url_error,
+                                   data_folder,
                                    default_data_folder, pages_url, jobs_dir, jobs_loaded}
-  GET  /api/settings              {configured, setup_error, settings{data_folder, pages_url,
+  GET  /api/settings              {configured, setup_error, pages_url_error,
+                                   settings{data_folder, pages_url,
                                    statuses, stale_days, jobs_data_dir, cv_names},
                                    data_folder_override, default_data_folder, jobs_dir,
                                    jobs_loaded, jobs_count, closed_count, index_mode}
@@ -51,7 +53,14 @@ and try again"), 413 too large, 415 file type.
                                    into: 400 code paths_too_long {count, longest} when
                                    names under the current or the new folder's
                                    applications/, trash/, backups/ would exceed 259
-                                   UTF-16 units there (storage.check_move_target)
+                                   UTF-16 units there (storage.check_move_target).
+                                   The folder is made only on the first save or when
+                                   data_folder is sent; on a later failure the empty
+                                   folders made are removed (code save_failed)
+  pages_url_error (setup-state, settings): null, or why the stored Pages URL (an older
+  settings file) was ignored; pages_url is then "" (CSP 'self' only). A set-up data
+  folder that is gone gives setup_error "The data folder ... is missing. ..." and is
+  never recreated (settings data_folder_ready); it is retried on the next request.
   GET  /api/applications          {applications: [view], counts{status: n}, statuses,
                                    jobs_loaded}
   POST /api/applications          {job_id, status?="Saved", fetch_jd?=true,
@@ -695,6 +704,9 @@ class Tracker:
         self.store: Store | None = None
         self.index: Index | None = None
         self.setup_error: str | None = None
+        self._folder_missing = False      # setup_error is "the data folder is missing"
+        self.pages_url_error: str | None = None
+        self._logged_pages_error: str | None = None
         self.has_file = st.exists(self.settings_file)
         self.file_settings = st.load(self.settings_file)
         self.settings = self.effective_settings()
@@ -706,8 +718,26 @@ class Tracker:
 
     # ------------------------------------------------------------ lifecycle
 
-    def effective_settings(self) -> st.Settings:
+    def _file_settings_copy(self) -> st.Settings:
+        """The settings file's values; a stored Pages URL that the validator now
+        refuses (an older file) becomes "" and is reported as pages_url_error,
+        never fatal: the CSP then allows 'self' only and Load is off."""
         s = st.from_json(self.file_settings.to_json())
+        try:
+            s.pages_url = st.clean_pages_url(s.pages_url)
+            self.pages_url_error = None
+        except st.SettingsError as e:
+            raw = s.pages_url if isinstance(s.pages_url, str) else repr(s.pages_url)
+            self.pages_url_error = (f"The saved address of your published job site "
+                                    f"({raw[:200]!r}) was not used: {e}")
+            if self._logged_pages_error != self.pages_url_error:
+                log.warning("%s", self.pages_url_error)
+                self._logged_pages_error = self.pages_url_error
+            s.pages_url = ""
+        return s
+
+    def effective_settings(self) -> st.Settings:
+        s = self._file_settings_copy()
         if self.override:
             s.data_folder = self.override
         return s
@@ -729,19 +759,34 @@ class Tracker:
                 self.index.close()
 
     def open_data(self) -> None:
+        """Open the configured data folder. It is created only for --data-folder
+        (an explicit choice); a configured folder that is gone becomes
+        setup_error (the page shows "Fix the data folder"), never a new empty one.
+        First-run setup and Save folder create it in put_settings."""
         s = self.effective_settings()
+        ready = False
         try:
             clean = st.validate(s)
-            store = Store(clean.data_folder, clock=self.clock, statuses=clean.statuses)
+            ready = self._is_ready(clean.data_folder)
+            # Only a folder never set up before may be made here (a settings file
+            # from an older version, or --data-folder); a set-up one that is gone
+            # is reported.
+            store = Store(clean.data_folder, clock=self.clock, statuses=clean.statuses,
+                          create=bool(self.override) or not ready)
         except (TrackerError, OSError) as e:
-            log.warning("data folder not usable: %s", e)
+            if str(e) != self.setup_error:
+                log.warning("data folder not usable: %s", e)
             with self.lock:
                 self.store, self.setup_error, self.settings = None, str(e), s
+                self._folder_missing = isinstance(e, storage.DataFolderMissing)
             return
         with self.lock:
             if self.index is None:
                 self.index = Index(st.index_path(self.home), cv_text_fn=self._cv_text_only)
             self.store, self.settings, self.setup_error = store, clean, None
+            self._folder_missing = False
+        if not ready and not self.override:
+            self._mark_ready(store.root)
         try:
             counts = self.index.sync(store)
             log.info("index sync: %s", counts)
@@ -754,8 +799,53 @@ class Tracker:
     def _cv_text_only(self, path: Path) -> str | None:
         return self.cv_extract(path)[0]
 
-    def need_store(self) -> Store:
+    def _is_ready(self, folder: str | Path) -> bool:
+        ready = self.file_settings.data_folder_ready
+        if not isinstance(ready, str) or not ready:
+            return False
+        try:
+            return (os.path.normcase(str(Path(ready).resolve()))
+                    == os.path.normcase(str(Path(folder).resolve())))
+        except OSError:
+            return False
+
+    def _mark_ready(self, root: Path) -> None:
+        """Record in the settings file that root is set up. The other values are
+        written back exactly as read (a stale Pages URL stays for the user to see)."""
+        if not self.has_file:
+            return
+        with self.lock:
+            data = {**self.file_settings.to_json(), "data_folder_ready": str(root)}
+            try:
+                storage.atomic_write_json(self.settings_file, data)
+                self.file_settings = st.from_json(data)
+            except (OSError, TrackerError) as e:
+                log.warning("could not record the data folder in the settings: %s", e)
+
+    def _live_store(self) -> Store | None:
+        """self.store if its folder is still there. A folder that vanished while
+        running (renamed, moved, sync) turns into setup_error, so nothing writes
+        into, or quietly recreates, a missing folder. When the last error was a
+        missing folder, it is tried again (e.g. OneDrive finished syncing)."""
         store = self.store
+        if store is not None:
+            try:
+                storage.check_layout(store.root)
+                return store
+            except storage.DataFolderError as e:
+                log.warning("data folder not usable: %s", e)
+                with self.lock:
+                    if self.store is store:
+                        self.store, self.setup_error = None, str(e)
+                        self._folder_missing = isinstance(e, storage.DataFolderMissing)
+                return None
+        if self._folder_missing and self.has_settings:
+            self.open_data()
+            return self.store
+        return None
+
+    def need_store(self) -> Store:
+        store = self._live_store()
         if store is None:
             raise ApiError(409, "setup required: choose a data folder in Settings",
                            code="setup_required", setup_error=self.setup_error)
@@ -866,7 +956,7 @@ class Tracker:
         self.reporter.schedule()
 
     def write_report(self) -> None:
-        store = self.store
+        store = self._live_store()
         if store is None:
             return
         jobs, closed = self.jobs()
@@ -1376,7 +1466,7 @@ class Tracker:
             raise ApiError(400, "not a SHA-256")
         name = _text(data.get("name"), "name", max_len=100).strip()
         with self.lock:
-            new = st.from_json(self.file_settings.to_json())
+            new = self._file_settings_copy()
             if not self.has_file and self.override:
                 new.data_folder = self.override
             names = dict(new.cv_names)
@@ -1394,10 +1484,11 @@ class Tracker:
     # ------------------------------------------------------------ settings
 
     def setup_state(self) -> dict:
+        self._live_store()
         s = self.effective_settings()
         jobs, _closed = self.jobs()
         return {"configured": self.store is not None, "needs_setup": self.store is None,
-                "setup_error": self.setup_error,
+                "setup_error": self.setup_error, "pages_url_error": self.pages_url_error,
                 "data_folder": (str(self.store.root) if self.store is not None
                                 else s.data_folder if self.has_settings
                                 else str(st.default_data_folder())),
@@ -1406,9 +1497,11 @@ class Tracker:
                 "jobs_loaded": jobs is not None}
 
     def settings_view(self) -> dict:
+        self._live_store()
         s = self.effective_settings()
         jobs, closed = self.jobs()
         return {"configured": self.store is not None, "setup_error": self.setup_error,
+                "pages_url_error": self.pages_url_error,
                 "settings": {"data_folder": s.data_folder, "pages_url": s.pages_url,
                              "statuses": list(s.statuses), "stale_days": s.stale_days,
                              "jobs_data_dir": s.jobs_data_dir, "cv_names": dict(s.cv_names)},
@@ -1445,37 +1538,56 @@ class Tracker:
                                 f"not changed: {e}", code="invalid") from None
 
     def put_settings(self, data: dict) -> dict:
-        """Validate, check the data folder is usable, save, reopen. 400 on any bad value."""
+        """Validate, check the data folder is usable, save, reopen. 400 on any bad value.
+
+        The folder is created only here: on the first save (first-run setup) or
+        when data_folder is sent (Save folder -> Use this folder), and only after
+        every check passed. If making it or saving the settings then fails, the
+        empty folders this call made are removed again (os.rmdir, never rmtree).
+        """
         _only(data, SETTINGS_KEYS)
         for k in ("data_folder", "pages_url", "jobs_data_dir"):
             if k in data and not isinstance(data[k], str):
                 raise ApiError(400, f"{k} must be text")
         with self.lock:
-            new = st.from_json(self.file_settings.to_json())
+            new = self._file_settings_copy()
             if self.override and not self.has_file:
                 # First save while running with --data-folder: that folder is the choice.
                 new.data_folder = self.override
             for k, v in data.items():
                 setattr(new, k, v)
+            creating = "data_folder" in data or not self.has_file
             try:
                 clean = st.validate(new)
-                if "data_folder" in data:
-                    folder = Path(clean.data_folder)
-                    missing = not folder.exists() and not folder.parent.is_dir()
+                folder = Path(clean.data_folder)
+                no_parent = creating and not folder.exists() and not folder.parent.is_dir()
             except OSError as e:
                 # e.g. access denied on the new folder: refuse, never a 500.
                 raise ApiError(400, f"cannot read that data folder, so the settings were not "
                                     f"changed: {e}", code="invalid") from None
-            if "data_folder" in data:
-                if missing:
+            created: list[Path] = []
+            if creating:
+                clean.data_folder_ready = clean.data_folder
+                if no_parent:
                     raise ApiError(400, f"the folder above {folder.name!r} does not exist: "
                                         f"{folder.parent}")
                 self._check_move(folder)
                 try:
-                    Store(clean.data_folder, clock=self.clock, statuses=clean.statuses)
-                except OSError as e:
+                    created = storage.create_layout(folder)     # cleans up its own failure
+                    Store(clean.data_folder, clock=self.clock, statuses=clean.statuses,
+                          create=False)
+                except (TrackerError, OSError) as e:
+                    storage.remove_created(created)
                     raise ApiError(400, f"cannot use that data folder: {e}") from None
-            clean = st.save(clean, self.settings_file)
+            try:
+                clean = st.save(clean, self.settings_file)
+            except OSError as e:
+                storage.remove_created(created)
+                raise ApiError(400, f"could not save the settings, so nothing was changed: {e}",
+                               code="save_failed") from None
+            except BaseException:
+                storage.remove_created(created)
+                raise
             self.file_settings, self.has_file = clean, True
             if "data_folder" in data:
                 self.override = None

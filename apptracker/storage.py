@@ -265,6 +265,63 @@ def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None)
     return p
 
 
+class DataFolderMissing(DataFolderError):
+    """A data folder that was set up before is gone (or lost its applications/)."""
+
+
+def missing_folder_message(root: Path, what: str = "") -> str:
+    return (f"The data folder {root} is missing{what}. If you moved or renamed it, choose its "
+            f"new location in Settings.")
+
+
+def check_layout(root: str | os.PathLike) -> None:
+    """Raise DataFolderMissing unless root and root/applications are folders.
+
+    Other errors (e.g. access denied) raise DataFolderError; nothing is created."""
+    root = Path(root)
+    try:
+        if not root.is_dir():
+            raise DataFolderMissing(missing_folder_message(root))
+        if not (root / APPLICATIONS).is_dir():
+            raise DataFolderMissing(missing_folder_message(
+                root, f" its {APPLICATIONS} folder"))
+    except OSError as e:
+        raise DataFolderError(f"could not read the data folder {root}: {e}") from None
+
+
+def create_layout(root: str | os.PathLike) -> list[Path]:
+    """Make root (its parent must exist) and applications/, trash/, backups/.
+
+    Returns the folders this call created, in order. If one cannot be made,
+    the ones made so far are removed again (remove_created) and the error is
+    raised, so a failure leaves nothing behind."""
+    root = Path(root)
+    created: list[Path] = []
+    try:
+        for d in (root, root / APPLICATIONS, root / TRASH, root / BACKUPS):
+            try:
+                d.mkdir()
+            except FileExistsError:
+                if not d.is_dir():
+                    raise
+            else:
+                created.append(d)
+    except BaseException:
+        remove_created(created)
+        raise
+    return created
+
+
+def remove_created(dirs: Iterable[Path]) -> None:
+    """Remove folders made by create_layout, newest first, only while empty
+    (os.rmdir; never a recursive delete). Folders that are not empty stay."""
+    for d in reversed(list(dirs)):
+        try:
+            os.rmdir(d)
+        except OSError as e:
+            log.warning("left %s in place: %s", d, e)
+
+
 class PathsTooLong(DataFolderError):
     """Existing names would exceed the Windows path limit under a new data folder.
 
@@ -673,12 +730,17 @@ class Store:
     """All reads and writes of application folders.
 
     `clock` returns the local naive datetime used for timestamps (tests inject it).
+
+    create=True (the default; tests, `--data-folder`) makes the folder and its
+    subfolders as needed. create=False is for a folder that was set up before:
+    if it or its applications/ folder is gone (renamed, moved, not synced yet)
+    DataFolderMissing is raised instead of quietly starting an empty folder.
     """
 
     def __init__(self, data_folder: str | os.PathLike, *,
                  clock: Callable[[], datetime] = now_local,
                  statuses: Iterable[str] = STATUSES,
-                 repo_root: Path | None = None):
+                 repo_root: Path | None = None, create: bool = True):
         self.root = check_data_folder(data_folder, repo_root=repo_root)
         # Longest file name that keeps every path under WIN_MAX_PATH (>= MIN_FILE_NAME).
         self.file_name_max = min(FILE_NAME_MAX, WIN_MAX_PATH - wlen(str(self.root)) - _REL_DIR_MAX)
@@ -687,8 +749,13 @@ class Store:
         self.applications_dir = self.root / APPLICATIONS
         self.trash_dir = self.root / TRASH
         self.backups_dir = self.root / BACKUPS
-        for d in (self.applications_dir, self.trash_dir, self.backups_dir):
-            d.mkdir(parents=True, exist_ok=True)
+        if create:
+            for d in (self.applications_dir, self.trash_dir, self.backups_dir):
+                d.mkdir(parents=True, exist_ok=True)
+        else:
+            check_layout(self.root)
+            for d in (self.trash_dir, self.backups_dir):     # tracker-made; safe to remake
+                d.mkdir(exist_ok=True)
         self._lock = threading.RLock()
         self._folders: dict[str, Path] = {}
 
@@ -787,7 +854,7 @@ class Store:
                 folder = self.applications_dir / (_wcut(name, FOLDER_NAME_MAX - len(suffix))
                                                   + suffix)
                 n += 1
-            folder.mkdir(parents=True)
+            folder.mkdir()                 # never parents: a vanished root stays gone
             atomic_write_json(folder / RECORD_FILE, rec)
             self._folders[app_id] = folder
         return rec
@@ -1029,7 +1096,8 @@ class Store:
             rec = self._read_record(folder)
             bin_dir = self.trash_dir / f"{_wcut(folder.name, TRASH_NAME_MAX - 8)} - files"
             made = not bin_dir.exists()
-            bin_dir.mkdir(parents=True, exist_ok=True)
+            self.trash_dir.mkdir(exist_ok=True)
+            bin_dir.mkdir(exist_ok=True)
             stem, ext = os.path.splitext(path.name)
             dest = self._unique_in(bin_dir, stem, ext)
             try:
@@ -1080,7 +1148,7 @@ class Store:
 
     def _unique_trash(self, name: str) -> Path:
         """trash/<name>, or '<name> (<time stamp>[-n])'; at most TRASH_NAME_MAX chars."""
-        self.trash_dir.mkdir(parents=True, exist_ok=True)
+        self.trash_dir.mkdir(exist_ok=True)
         target = self.trash_dir / _wcut(name, TRASH_NAME_MAX)
         stamp = self.clock().strftime("%Y%m%d-%H%M%S")
         n = 1
