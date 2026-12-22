@@ -747,16 +747,23 @@ class Store:
     # ------------------------------------------------------------ create
 
     def _new_record(self, *, job_id: str | None, source: str, snapshot: dict, status: str,
-                    on: date | None, note: str) -> dict:
+                    on: date | None, note: str,
+                    interview_at: str | datetime | None = None) -> dict:
         self._check_status(status)
+        iv = _check_datetime("interview_at", interview_at)
+        if iv and status != "Interview":
+            raise ValueError("interview_at is only allowed on Interview")
         now = self.clock()
         app_id = str(uuid.uuid4())
         day = on or now.date()
         at = iso(datetime.combine(day, now.time())) if on else iso(now)
+        first = {"status": status, "at": at, "note": note or ""}
+        if iv:
+            first["interview_at"] = iv
         rec = normalize_record({
             "id": app_id, "schema": SCHEMA_VERSION, "job_id": job_id, "source": source,
             "job_snapshot": snapshot, "status": status,
-            "status_history": [{"status": status, "at": at, "note": note or ""}],
+            "status_history": [first],
             "date_applied": None if status in _NOT_APPLIED else day.isoformat(),
             "jd": _empty_jd(), "files": [], "contact": "", "follow_up": None, "notes": "",
             "snooze_until": None, "posting_closed_on": None, "job_links": [],
@@ -777,10 +784,12 @@ class Store:
         return rec
 
     def create_from_job(self, job: dict, *, status: str = "Saved", on: date | None = None,
-                        note: str = "") -> dict:
+                        note: str = "", interview_at: str | datetime | None = None) -> dict:
         """New record for a scraped job (a jobs.json/closed.json row).
 
-        Raises DuplicateApplication if that job_id is already tracked.
+        interview_at (status Interview only) goes on the first history entry,
+        in the same single write. Raises DuplicateApplication if that job_id
+        is already tracked.
         """
         job_id = job.get("id") if isinstance(job, dict) else None
         if not isinstance(job_id, str) or not job_id.strip():
@@ -790,11 +799,13 @@ class Store:
             if existing:
                 raise DuplicateApplication(job_id, existing["id"])
             return self._new_record(job_id=job_id, source="scraped", snapshot=snapshot_of(job),
-                                    status=status, on=on, note=note)
+                                    status=status, on=on, note=note, interview_at=interview_at)
 
     def create_manual(self, *, company: str, title: str, url: str = "", location: str = "",
-                      status: str = "Saved", on: date | None = None, note: str = "") -> dict:
-        """New record for a job the scraper does not cover (job_id null, source manual)."""
+                      status: str = "Saved", on: date | None = None, note: str = "",
+                      interview_at: str | datetime | None = None) -> dict:
+        """New record for a job the scraper does not cover (job_id null, source manual).
+        interview_at as in create_from_job."""
         company, title = str(company or "").strip(), str(title or "").strip()
         if not company or not title:
             raise ValueError("company and title are required")
@@ -804,7 +815,7 @@ class Store:
         snap = snapshot_of({"company": company, "title": title, "url": url or None,
                             "location": str(location or "").strip() or None})
         return self._new_record(job_id=None, source="manual", snapshot=snap, status=status,
-                                on=on, note=note)
+                                on=on, note=note, interview_at=interview_at)
 
     # ------------------------------------------------------------ update
 

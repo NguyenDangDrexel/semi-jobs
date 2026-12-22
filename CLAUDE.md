@@ -118,7 +118,7 @@ and design decisions: README.md.
   every /api call and non-GET. `Tracker` holds the Store/Index/settings;
   tests inject clock, jd_fetch, cv_extract, opener, report_delay=0.
   POST /api/applications takes `interview_at` (Interview only: one history
-  entry). PUT /api/settings with a changed data_folder runs
+  entry, one write via `Store.create_from_job(interview_at=)`). PUT /api/settings with a changed data_folder runs
   `storage.check_move_target` (400 `paths_too_long`).
 - `apptracker/report.py` — `<data folder>/report.html` for the phone:
   `build_html` (pure), `generate`, `Debouncer` (1 s; flushed on stop).
@@ -128,8 +128,8 @@ and design decisions: README.md.
   `APPTRACKER_HOME` and `--data-folder` to temp folders, never the real ones.
 - `Start Tracker.bat` / `Start Tracker.command` (repo root): .venv python if
   present, check Python 3.11+ and the requirements, `-m apptracker`, pause on
-  errors. The .bat has no labels/goto (.gitattributes gives it LF endings);
-  the .command is LF with the git exec bit. No desktop shortcut (spec: ASK).
+  errors. .gitattributes: `*.bat`/`*.cmd` eol=crlf; the .bat still has no
+  labels/goto (safe with LF too); the .command is LF with the git exec bit. No desktop shortcut (spec: ASK).
 - User docs: README "Tracker" (usage first, then Design notes).
 - Tests: tests/test_tracker_*.py (tmp_path only, generated sample files);
   test_tracker_privacy.py fails if tracker data is ever tracked by git;

@@ -1087,14 +1087,10 @@ class Tracker:
         md = jd_input(data["jd"]) if data.get("jd") is not None else None
         job = self.find_job(job_id, data.get("job"))
         on = parse_day(fields.get("date_applied")) if status not in ("Saved", "Withdrawn") else None
-        rec = store.create_from_job(job, status=status, on=on, note=note)
+        # Untracked -> Interview in one step: the creating entry carries the time
+        # (one history entry, one write).
+        rec = store.create_from_job(job, status=status, on=on, note=note, interview_at=iv)
         try:
-            if iv:
-                # Untracked -> Interview in one step: the creating entry carries the
-                # time, so the history has one entry, as set_status would write it.
-                def add_interview(r: dict, _folder: Path) -> None:
-                    r["status_history"][0]["interview_at"] = iv
-                store._mutate(rec["id"], add_interview)
             jd_info = self._jd_after_create(rec["id"], job, md, data.get("fetch_jd", True) is not False)
             if fields:
                 store.update(rec["id"], **fields)

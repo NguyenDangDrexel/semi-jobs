@@ -105,6 +105,49 @@ def test_create_rejects_a_bad_interview_at_before_creating(client, env, body):
     assert client.get("/api/applications").json()["applications"] == []
 
 
+def _record_writes(monkeypatch) -> list[Path]:
+    writes: list[Path] = []
+    real = storage.atomic_write_json
+
+    def spy(path, data):
+        if Path(path).name == storage.RECORD_FILE:
+            writes.append(Path(path))
+        return real(path, data)
+    monkeypatch.setattr(storage, "atomic_write_json", spy)
+    return writes
+
+
+def test_create_with_interview_at_is_one_write(client, monkeypatch):
+    writes = _record_writes(monkeypatch)
+    app = create(client, status="Interview", interview_at="2026-12-28T10:00",
+                 fetch_jd=False)["application"]
+    assert len(writes) == 1                        # application.json written once
+    assert app["status_history"][0]["interview_at"] == "2026-12-28T10:00"
+
+
+def test_store_create_takes_interview_at(tmp_path, monkeypatch):
+    store = storage.Store(tmp_path / "data", clock=Clock())
+    writes = _record_writes(monkeypatch)
+    job = {"id": "Micron:1", "company": "Micron", "title": "Process Engineer"}
+    rec = store.create_from_job(job, status="Interview", interview_at="2026-12-28T10:00")
+    man = store.create_manual(company="Acme", title="Etch Engineer", status="Interview",
+                              interview_at="2026-12-29T09:30")
+    assert len(writes) == 2
+    for r, iv in ((rec, "2026-12-28T10:00"), (man, "2026-12-29T09:30")):
+        on_disk = store.load(r["id"])
+        assert on_disk["status_history"] == [
+            {"status": "Interview", "at": "2026-12-22T09:00:00", "note": "",
+             "interview_at": iv}]
+    for kw in ({"status": "Applied", "interview_at": "2026-12-28T10:00"},
+               {"status": "Interview", "interview_at": "soon"}):
+        with pytest.raises(ValueError, match="interview_at"):
+            store.create_from_job({**job, "id": "Micron:2"}, **kw)
+        with pytest.raises(ValueError, match="interview_at"):
+            store.create_manual(company="Acme", title="Other", **kw)
+    assert len(store.list_all()) == 2              # nothing created by the bad calls
+    assert len(list((tmp_path / "data" / "applications").iterdir())) == 2
+
+
 # ---------------------------------------------------------------- storage move check
 
 def _touch(path: Path, data: bytes = b"x") -> None:
@@ -294,8 +337,8 @@ def test_launchers_exist_and_use_the_venv():
 
 
 def test_bat_has_no_labels_so_lf_endings_are_safe():
-    # .gitattributes checks text files out with LF; cmd.exe mis-parses labels
-    # and goto in LF-only batch files, so the launcher has none.
+    # .gitattributes checks .bat out with CRLF; the launcher still has no labels
+    # or goto, which cmd.exe mis-parses if it is ever saved with LF endings.
     lines = [line for line in BAT.read_text(encoding="utf-8").splitlines()
              if not line.lower().startswith("rem ")]
     assert not any(line.lstrip().startswith(":") for line in lines)
@@ -303,6 +346,20 @@ def test_bat_has_no_labels_so_lf_endings_are_safe():
     for line in lines:                             # echo inside ( ) blocks: no bare ")"
         if line.strip().lower().startswith("echo") and line.startswith("  "):
             assert ")" not in line and "(" not in line, line
+
+
+def test_line_endings_attributes():
+    attrs = (REPO / ".gitattributes").read_text(encoding="utf-8").splitlines()
+    assert "*.bat text eol=crlf" in attrs and "*.cmd text eol=crlf" in attrs
+    raw = BAT.read_bytes()
+    lf_only = raw.count(b"\n") - raw.count(b"\r\n")
+    assert lf_only == 0 or raw.count(b"\r\n") == 0      # CRLF or LF, never mixed
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("no git")
+    r = subprocess.run([git, "check-attr", "eol", "--", BAT.name, COMMAND.name], cwd=REPO,
+                       capture_output=True, text=True)
+    assert f"{BAT.name}: eol: crlf" in r.stdout and f"{COMMAND.name}: eol: lf" in r.stdout
 
 
 def test_command_file_is_lf_bash_and_parses():

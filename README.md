@@ -553,12 +553,14 @@ launcher or `python -m apptracker`.
 - **Launchers** (`Start Tracker.bat`, `Start Tracker.command`) use the repo's
   `.venv` if present (else `py -3`/`python`, or `python3`), check Python
   3.11+ and the tracker requirements before starting, and wait for a key on
-  every error. The .bat has no labels or `goto`, because `.gitattributes`
-  checks text files out with LF endings and cmd.exe mis-reads labels in LF
-  batch files. There is no desktop shortcut (the spec says to ask first).
+  every error. `.gitattributes` checks `.bat`/`.cmd` files out with CRLF
+  (cmd.exe mis-reads labels in LF batch files); the .bat also has no labels
+  or `goto`, so it works even if an editor saves it with LF. There is no
+  desktop shortcut (the spec says to ask first).
 - **Untracked → Interview** in one step: `POST /api/applications` accepts
   `interview_at`, so the record starts with one history entry that carries
-  the interview time.
+  the interview time, written in one save (`Store.create_from_job` /
+  `create_manual` take `interview_at`).
 
 ## Daily update on the laptop
 
