@@ -38,6 +38,8 @@ const SemiTracker = (() => {
   const SEARCH_DEBOUNCE_MS = 250;
   const TOAST_MS = 7000;
   const HASH_PREFIX = "#tracker/";
+  const DEFAULT_PAGES_URL = "https://nguyendangdrexel.github.io/semi-jobs/";   // TRACKER_SPEC T0
+  const MARKS_FILE_MAX = 8 * 1024 * 1024;   // api.JSON_LIMIT
   const DAY_MS = 86400000;
   const APP_SORTS = ["date", "company", "title", "status", "cv", "follow_up"];
   const ATTENTION_TITLES = {
@@ -918,8 +920,7 @@ const SemiTracker = (() => {
     if (status === 409) {
       if (code === "duplicate") return "This job is already tracked.";
       if (code === "setup_required") {
-        return "The tracker has no data folder yet. Start it with --data-folder (Settings will be"
-          + " able to set it too).";
+        return "The tracker has no data folder yet. Choose one with \"Set up the tracker\" or in Settings.";
       }
       if (code === "file_in_use") {
         return "A file of this application is open in another program (Word, Acrobat, OneDrive…)."
@@ -941,6 +942,60 @@ const SemiTracker = (() => {
 
   function endSentence(s) {
     return /[.!?)]$/.test(s) ? s : s + ".";
+  }
+
+  const FIELD_KEYS = ["date_applied", "follow_up", "contact", "notes"];
+
+  /** The application fields that differ between two {date_applied, follow_up,
+   *  contact, notes} objects (empty and null are the same), or null. */
+  function changedFields(before, after) {
+    const b = before || {};
+    const a = after || {};
+    const norm = (v) => (v === null || v === undefined ? "" : String(v));
+    const out = {};
+    for (const k of FIELD_KEYS) {
+      if (!(k in a)) continue;
+      if (norm(a[k]) !== norm(b[k])) out[k] = (k === "date_applied" || k === "follow_up") && !a[k] ? null : a[k];
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  /** Two `jd` payloads ({markdown} or {text}) are the same text of the same kind. */
+  function sameJd(x, y) {
+    if (!x || !y) return !x && !y;
+    return x.markdown === y.markdown && x.text === y.text;
+  }
+
+  /** The Settings statuses box (one per line) -> {list} or {error}. Mirrors
+   *  settings.validate: 1-40 characters, no duplicates, Saved and Applied kept. */
+  function parseStatuses(text) {
+    const list = [];
+    for (const raw of str(text).split(/\r?\n/)) {
+      const s = raw.trim();
+      if (!s) continue;
+      if (s.length > 40) return {error: "\"" + s.slice(0, 40) + "…\" is too long (40 characters at most)."};
+      if (/[\u0000-\u001f\u007f]/.test(s)) return {error: "Status names cannot hold control characters."};
+      if (list.includes(s)) return {error: "\"" + s + "\" is listed twice."};
+      list.push(s);
+    }
+    for (const needed of ["Saved", "Applied"]) {
+      if (!list.includes(needed)) return {error: "Keep \"" + needed + "\": the tracker needs it."};
+    }
+    if (list.length > 50) return {error: "At most 50 statuses."};
+    return {list};
+  }
+
+  /** "N new, M already tracked, K unknown" for a /api/marks/plan answer. */
+  function marksPlanSummary(plan) {
+    const n = (k) => (plan && Array.isArray(plan[k]) ? plan[k].length : 0);
+    return n("create") + " new, " + n("skip") + " already tracked, " + n("unknown") + " unknown";
+  }
+
+  /** An https:// Pages address with a trailing slash, or "" (not a valid one). */
+  function pagesUrl(s) {
+    const u = str(s).trim();
+    if (!/^https:\/\/[^\s/?#]+\.[^\s/?#]+(\/[^\s?#]*)?$/i.test(u)) return "";
+    return u.replace(/\/*$/, "/");
   }
 
   class ApiError extends Error {
@@ -987,6 +1042,7 @@ const SemiTracker = (() => {
   let blobGen = 0;                  // bumped when the detail view lets go of its blobs
   let attentionTimer = 0;
   let dialogSeq = 0;
+  let focusDetailHeading = false;   // move focus to the detail's heading once it is rendered
 
   const $ = (id) => document.getElementById(id);
   const today = () => isoDate(new Date());
@@ -1198,10 +1254,13 @@ const SemiTracker = (() => {
       return;
     }
     needsSetup = Boolean(setupState && setupState.needs_setup);
+    pagesAtLoad = pagesUrl(setupState && setupState.pages_url);
     if (needsSetup) {
       showSetupNotice();
       host.rerender();
       if (current.view === "applications") renderApps();
+      if (current.view === "cvs") loadCvs();
+      firstRunDialog();
       return;
     }
     await reloadApps();
@@ -1279,8 +1338,16 @@ const SemiTracker = (() => {
 
   function changed(jobIds, appId) {
     const f = host.getFilters();
-    if (f.tStatus || f.tHideApplied || f.tTrackedOnly) host.rerender();
-    else for (const j of jobIds) if (j) refreshRow(j);
+    if (f.tStatus || f.tHideApplied || f.tTrackedOnly) {
+      // Rows may come or go: re-render, but keep the rows shown so far, the scroll
+      // position and the focus on that row's status (if the row is still listed).
+      const focused = jobIds.find((j) => j && rowCells.has(j) && rowCells.get(j).contains(document.activeElement));
+      host.rerender({keepPage: true});
+      const cell = focused ? rowCells.get(focused) : null;
+      if (cell && cell.isConnected) cell.querySelector("select").focus();
+    } else {
+      for (const j of jobIds) if (j) refreshRow(j);
+    }
     updateNav();
     if (current.view === "applications") renderApps();
     if (current.view === "app" && detail && appId && detail.id === appId) renderDetail();
@@ -1392,12 +1459,10 @@ const SemiTracker = (() => {
     try {
       const body = {job_id: job.id, job: jobSnapshot(job), status, fetch_jd: true};
       if (extra && extra.note) body.note = extra.note;
+      // One call: the interview time goes on the record's first history entry.
+      if (extra && extra.interview_at && status === "Interview") body.interview_at = extra.interview_at;
       const res = await api("POST", "/applications", body);
-      let view = res.application;
-      if (extra && extra.interview_at) {
-        view = (await api("POST", appPath(view.id, "/status"),
-                          {status: "Interview", interview_at: extra.interview_at})).application;
-      }
+      const view = res.application;
       busy.delete(job.id);
       upsert(view);
       const jd = res.jd;
@@ -1701,6 +1766,22 @@ const SemiTracker = (() => {
     return {notes, application: last};
   }
 
+  /** After a half-failed save: PATCH the fields and PUT the JD that changed since
+   *  they were last sent (st.sentFields / st.sentJd are updated). */
+  async function saveChanges(appId, st, fields, jd) {
+    const patch = changedFields(st.sentFields, fields);
+    if (patch) {
+      const res = await api("PATCH", appPath(appId), patch);
+      st.sentFields = Object.assign({}, st.sentFields || {}, patch);
+      upsert(res.application);
+    }
+    if (jd && !sameJd(jd, st.sentJd)) {
+      const res = await api("PUT", appPath(appId, "/jd"), jd);
+      st.sentJd = jd;
+      upsert(res.application);
+    }
+  }
+
   // ------------------------------------------------------------ Applied panel
 
   /** {job, app, opener}: job is the jobs.json row (null for closed postings),
@@ -1710,7 +1791,8 @@ const SemiTracker = (() => {
     const app = params.app || null;
     if (!job && !app) return;
     const label = app ? jobLabel(app) : jobLabel(null, job);
-    const st = {jd: {mode: "loading"}, created: null, statusDone: false, saving: false, dirty: false};
+    const st = {jd: {mode: "loading"}, created: null, statusDone: false, saving: false, dirty: false,
+                sentFields: null, sentJd: null};
     const dlg = modal("Applied: " + label, "tr-applied tr-wide", async () => {
       if (st.saving) return false;
       if (!st.dirty) return true;
@@ -1769,6 +1851,9 @@ const SemiTracker = (() => {
                       tools, field("Job description (Markdown)", jdArea, "tr-applied-jd-md"));
       } else {
         if (j.reason) jdBody.appendChild(el("p", "tr-warn-text", j.reason));
+        if (j.markdown) {
+          jdBody.appendChild(el("p", "muted", "Leave this empty to keep the fetched job description."));
+        }
         jdArea = el("textarea", "tr-textarea");
         jdArea.rows = 12;
         jdArea.placeholder = "Paste the job description here (postings disappear, so keep a copy)";
@@ -1833,7 +1918,13 @@ const SemiTracker = (() => {
         if (!md.trim() || (j.saved && md === j.original)) return null;
         return {markdown: md};
       }
-      if (j.mode === "paste") return str(j.pasted).trim() ? {text: j.pasted} : null;
+      if (j.mode === "paste") {
+        if (str(j.pasted).trim()) return {text: j.pasted};
+        // Left empty after "Paste a different one": keep the fetched text.
+        const md = str(j.markdown);
+        if (!md.trim() || (j.saved && md === j.original)) return null;
+        return {markdown: md};
+      }
       return null;
     }
 
@@ -1899,8 +1990,8 @@ const SemiTracker = (() => {
                       contact: contact.value, notes: notes.value};
       try {
         let appId = app ? app.id : st.created;
+        const jd = jdPayload();
         if (!st.statusDone) {
-          const jd = jdPayload();
           let res;
           if (!appId) {
             const body = {job_id: job.id, job: jobSnapshot(job), status: "Applied", fetch_jd: false,
@@ -1914,8 +2005,13 @@ const SemiTracker = (() => {
             res = await api("POST", appPath(appId, "/status"), body);
           }
           st.statusDone = true;
+          st.sentFields = fields;
+          st.sentJd = jd;
           picker.setAppId(appId);
           upsert(res.application);
+        } else {
+          // Save again after a half-failed save: the record exists; send what changed since.
+          await saveChanges(appId, st, fields, jd);
         }
         const up = await uploadAll(appId, picker);
         if (up.application) upsert(up.application);
@@ -1928,7 +2024,7 @@ const SemiTracker = (() => {
         for (const note of up.notes) toast(note, "warn", true);
       } catch (e) {
         say(e.message + (st.statusDone ? " The application itself is saved; Save again to retry"
-          + " the files." : ""), true);
+          + " the rest." : ""), true);
         if (e.code === "duplicate") reloadApps();
       } finally {
         st.saving = false;
@@ -2032,6 +2128,8 @@ const SemiTracker = (() => {
     views.set("jobs", {button: jobsBtn, count: null, section: null, show: () => {}});
 
     addView("applications", "My applications", buildAppsView(), () => renderApps());
+    addView("cvs", "CVs", buildCvsView(), () => loadCvs());
+    addView("settings", "Settings", buildSettingsView(), () => loadSettings());
     ui.detail = el("section", "panel tr-view tr-detail");
     ui.detail.id = "tr-detail";
     ui.detail.setAttribute("aria-label", "Application");
@@ -2086,7 +2184,7 @@ const SemiTracker = (() => {
 
   function route() {
     const r = routeOf(window.location.hash);
-    if (r && (r.view !== current.view || r.id !== current.id)) showView(r.view, r.id, false);
+    if (r && (r.view !== current.view || r.id !== current.id)) showView(r.view, r.id, true);
   }
 
   function showView(name, id, focus) {
@@ -2108,15 +2206,18 @@ const SemiTracker = (() => {
       releaseBlobs();
       detail = null;
     }
+    // The detail's heading is built when its data arrives: renderDetail focuses it then.
+    focusDetailHeading = Boolean(focus && changedView && name === "app");
     views.get(name).show(id);
-    if (focus && changedView) {
-      const target = name === "jobs" ? $("results-heading")
-        : views.get(name).section && views.get(name).section.querySelector("h2");
-      if (target) {
-        if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
-        target.focus();
-      }
-    }
+    if (focus && changedView && name !== "app") focusHeading(name);
+  }
+
+  function focusHeading(name) {
+    const v = views.get(name);
+    const target = name === "jobs" ? $("results-heading") : v && v.section && v.section.querySelector("h2");
+    if (!target) return;
+    if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+    target.focus();
   }
 
   async function quit(e) {
@@ -2154,8 +2255,7 @@ const SemiTracker = (() => {
     ui.setup.hidden = false;
     ui.setup.textContent = "";
     ui.setup.append(el("strong", "", "The tracker has no data folder yet, so it can't save anything. "),
-                    "Start it again with: python -m apptracker --data-folder \"<folder>\""
-                    + (s.default_data_folder ? " (suggested: " + s.default_data_folder + ")." : "."));
+                    button("Set up the tracker", "btn-small", (e) => firstRunDialog(e.currentTarget)));
     if (s.setup_error) ui.setup.appendChild(el("p", "", "Problem: " + s.setup_error));
   }
 
@@ -2268,7 +2368,10 @@ const SemiTracker = (() => {
     ui.appsTable = table;
     ui.appsEmpty = el("div", "empty");
     ui.appsEmpty.hidden = true;
-    sec.append(h, ui.appsNotice, ui.summary, att, form, ui.appsCount, wrap, ui.appsEmpty);
+    const tools = el("div", "tr-tools tr-apps-tools");
+    tools.appendChild(button("Add manually…", "btn", (e) => addManualDialog(e.currentTarget),
+                             "Add an application by hand (a job that is not in the list)"));
+    sec.append(h, tools, ui.appsNotice, ui.summary, att, form, ui.appsCount, wrap, ui.appsEmpty);
     return sec;
   }
 
@@ -2502,7 +2605,12 @@ const SemiTracker = (() => {
     } catch (e) {
       if (seq !== detailSeq) return;
       ui.detail.textContent = "";
-      ui.detail.append(backButton(), el("p", "tr-error", e.message));
+      const back = backButton();
+      ui.detail.append(back, el("p", "tr-error", e.message));
+      if (focusDetailHeading) {
+        focusDetailHeading = false;
+        back.focus();
+      }
     }
   }
 
@@ -2525,6 +2633,7 @@ const SemiTracker = (() => {
     head.appendChild(backButton());
     head.appendChild(el("p", "tr-detail-company", str(snap.company)));
     const h = el("h2", "tr-view-title", str(snap.title) || "(untitled)");
+    h.id = "tr-detail-h";
     h.tabIndex = -1;
     head.appendChild(h);
     if (a.posting_closed) {
@@ -2600,7 +2709,10 @@ const SemiTracker = (() => {
     notes.appendChild(a.notes ? el("p", "tr-pre", str(a.notes)) : el("p", "muted", "No notes."));
     root.appendChild(notes);
     root.appendChild(timeline(a));
-    if (focusId) {
+    if (focusDetailHeading) {
+      focusDetailHeading = false;
+      h.focus();
+    } else if (focusId) {
       const again = $(focusId);
       if (again) again.focus();
     }
@@ -2869,7 +2981,7 @@ const SemiTracker = (() => {
     if (opener) opener.disabled = true;
     try {
       await api("POST", path);
-      toast(okText);
+      if (okText) toast(okText);
     } catch (e) {
       toastError(e);
     }
@@ -2880,15 +2992,7 @@ const SemiTracker = (() => {
     if (opener) opener.disabled = true;
     try {
       const blob = await api("GET", appPath(a.id, "/files/" + enc(f.file)), undefined, {blob: true});
-      const url = URL.createObjectURL(new Blob([blob], {type: "application/octet-stream"}));
-      const link = el("a");
-      link.href = url;
-      link.download = str(f.original_name || f.file);
-      link.hidden = true;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      saveBlob(blob, str(f.original_name || f.file));
     } catch (e) {
       toastError(e);
     }
@@ -3001,8 +3105,15 @@ const SemiTracker = (() => {
   }
 
   function addFileDialog(a, opener) {
-    const dlg = modal("Add file: " + jobLabel(a), "tr-wide");
-    const picker = filePicker({appId: a.id, wantCv: !a.cv, dropTarget: dlg.box});
+    let saving = false;
+    let picker = null;
+    const dlg = modal("Add file: " + jobLabel(a), "tr-wide", async () => {
+      if (saving) return false;
+      if (!picker || !picker.pending().length) return true;
+      return confirmModal("Close without saving? The files you added are not saved.",
+                          "Close without saving", true);
+    });
+    picker = filePicker({appId: a.id, wantCv: !a.cv, dropTarget: dlg.box});
     const msg = el("p", "tr-status-line");
     msg.setAttribute("role", "status");
     dlg.body.append(picker.node, msg);
@@ -3012,12 +3123,15 @@ const SemiTracker = (() => {
         msg.classList.add("tr-error");
         return;
       }
+      if (saving) return;
+      saving = true;
       saveBtn.disabled = true;
       msg.classList.remove("tr-error");
       msg.textContent = "Saving…";
       try {
         const up = await uploadAll(a.id, picker);
         if (up.application) upsert(up.application);
+        saving = false;
         dlg.close("saved");
         toast("File saved.");
         for (const note of up.notes) toast(note, "warn", true);
@@ -3025,6 +3139,8 @@ const SemiTracker = (() => {
         msg.textContent = e.message;
         msg.classList.add("tr-error");
         saveBtn.disabled = false;
+      } finally {
+        saving = false;
       }
     };
     const saveBtn = button("Save", "btn tr-primary", save);
@@ -3034,7 +3150,7 @@ const SemiTracker = (() => {
         save();
       }
     });
-    dlg.foot.append(button("Cancel", "btn", () => dlg.close(null)), saveBtn);
+    dlg.foot.append(button("Cancel", "btn", () => dlg.cancel()), saveBtn);
     dlg.open(opener);
   }
 
@@ -3051,6 +3167,823 @@ const SemiTracker = (() => {
     } catch (e) {
       toastError(e);
     }
+  }
+
+  // ------------------------------------------------------------ small shared pieces (T5)
+
+  function statusLine(id) {
+    const p = el("p", "tr-status-line");
+    p.setAttribute("role", "status");
+    if (id) p.id = id;
+    return p;
+  }
+
+  function sayIn(line, text, isError) {
+    line.textContent = text;
+    line.classList.toggle("tr-error", Boolean(isError));
+  }
+
+  /** Disables btn, shows "Working…", then fn()'s text (or the error) in line.
+   *  If fn re-rendered the view, the new line with the same id gets the text. */
+  async function runAction(btn, line, fn) {
+    if (btn) btn.disabled = true;
+    sayIn(line, "Working…");
+    const target = () => (line.isConnected || !line.id ? line : $(line.id) || line);
+    try {
+      const text = await fn();
+      if (text !== undefined) sayIn(target(), text);
+    } catch (e) {
+      sayIn(target(), e && e.message ? e.message : String(e), true);
+    }
+    if (btn && btn.isConnected) btn.disabled = false;
+  }
+
+  /** Saves a Blob as a download named `name` (no navigation, revoked later). */
+  function saveBlob(blob, name, type) {
+    const url = URL.createObjectURL(new Blob([blob], {type: type || "application/octet-stream"}));
+    const link = el("a");
+    link.href = url;
+    link.download = name;
+    link.hidden = true;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+
+  function hint(text) {
+    return el("p", "muted tr-hint", text);
+  }
+
+  // ------------------------------------------------------------ Add manually (TRACKER_SPEC 5.5)
+
+  /** A job the scraper doesn't cover: company, title, link, location, status
+   *  and dates, pasted JD, dropped CV. Manual records have job_id null. */
+  function addManualDialog(opener) {
+    if (needsSetup) {
+      firstRunDialog(opener);
+      return;
+    }
+    const st = {created: null, statusDone: false, saving: false, dirty: false, sentFields: null,
+                sentJd: null};
+    let picker = null;
+    const dlg = modal("Add an application by hand", "tr-manual tr-wide", async () => {
+      if (st.saving) return false;
+      if (!st.dirty) return true;
+      return confirmModal("Close without saving? What you typed and the files you added are not saved.",
+                          "Close without saving", true);
+    });
+    const company = input("text");
+    company.maxLength = 200;
+    company.required = true;
+    company.autocomplete = "off";
+    const title = input("text");
+    title.maxLength = 300;
+    title.required = true;
+    title.autocomplete = "off";
+    const link = input("url");
+    link.maxLength = 2000;
+    link.placeholder = "https://…";
+    const location = input("text");
+    location.maxLength = 300;
+    const status = statusSelect("Applied", "Status", false);
+    const dateApplied = input("date", today());
+    const followUp = input("date");
+    const contact = input("text");
+    contact.maxLength = 2000;
+    const notes = el("textarea", "tr-textarea");
+    notes.rows = 3;
+    const jd = el("textarea", "tr-textarea");
+    jd.rows = 10;
+    jd.placeholder = "Paste the job description here (postings disappear, so keep a copy)";
+    for (const c of [company, title, link, location, dateApplied, followUp, contact, notes, jd]) {
+      c.addEventListener("input", () => { st.dirty = true; });
+    }
+    const dateField = field("Date applied", dateApplied, "tr-mn-date");
+    const syncDate = () => { dateField.hidden = status.value === "Saved"; };
+    status.addEventListener("change", () => {
+      st.dirty = true;
+      status.setAttribute("data-status", status.value);
+      syncDate();
+    });
+
+    const jobSec = el("section", "tr-section tr-fields");
+    jobSec.append(el("h3", "tr-full", "Job"),
+                  field("Company (required)", company, "tr-mn-company"),
+                  field("Job title (required)", title, "tr-mn-title", "tr-grow"),
+                  field("Link to the posting", link, "tr-mn-url", "tr-grow"),
+                  field("Location", location, "tr-mn-location"));
+    const stSec = el("section", "tr-section tr-fields");
+    stSec.append(el("h3", "tr-full", "Status"),
+                 field("Status", status, "tr-mn-status"), dateField,
+                 field("Follow up on (optional)", followUp, "tr-mn-follow"),
+                 field("Contact (optional)", contact, "tr-mn-contact", "tr-grow"),
+                 field("Notes", notes, "tr-mn-notes", "tr-full"));
+    const jdSec = el("section", "tr-section");
+    jdSec.append(el("h3", "", "Job description"),
+                 field("Job description (pasted text)", jd, "tr-mn-jd"));
+    const filesSec = el("section", "tr-section");
+    filesSec.appendChild(el("h3", "", "CV and other files"));
+    picker = filePicker({appId: null, wantCv: true, dropTarget: dlg.box, onChange: () => { st.dirty = true; }});
+    filesSec.appendChild(picker.node);
+    const line = statusLine();
+    const saveBtn = button("Save", "btn tr-primary", () => save());
+    saveBtn.title = "Ctrl+Enter (Cmd+Enter on a Mac)";
+    dlg.body.append(jobSec, stSec, jdSec, filesSec);
+    dlg.foot.append(line, button("Cancel", "btn", () => dlg.cancel()), saveBtn);
+    dlg.box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        save();
+      }
+    });
+
+    function problem() {
+      if (!company.value.trim()) return [company, "Enter the company."];
+      if (!title.value.trim()) return [title, "Enter the job title."];
+      if (link.value.trim() && !safeHref(link.value.trim())) {
+        return [link, "The link must start with http:// or https://."];
+      }
+      if (status.value !== "Saved" && dateApplied.value && !realDay(dateApplied.value)) {
+        return [dateApplied, "The date applied must be a real day."];
+      }
+      if (followUp.value && !realDay(followUp.value)) return [followUp, "The follow-up date must be a real day."];
+      return null;
+    }
+
+    async function save() {
+      if (st.saving) return;
+      const bad = st.statusDone ? null : problem();
+      if (bad) {
+        sayIn(line, bad[1], true);
+        bad[0].focus();
+        return;
+      }
+      if (followUp.value && !realDay(followUp.value)) {
+        sayIn(line, "The follow-up date must be a real day.", true);
+        return;
+      }
+      const fields = {follow_up: followUp.value || null, contact: contact.value, notes: notes.value};
+      if (status.value !== "Saved" && status.value !== "Withdrawn") {
+        fields.date_applied = dateApplied.value || today();
+      }
+      const jdBody = jd.value.trim() ? {text: jd.value} : null;
+      st.saving = true;
+      saveBtn.disabled = true;
+      sayIn(line, "Saving…");
+      try {
+        let appId = st.created;
+        if (!st.statusDone) {
+          const body = {company: company.value.trim(), title: title.value.trim(), status: status.value,
+                        fields};
+          if (link.value.trim()) body.url = link.value.trim();
+          if (location.value.trim()) body.location = location.value.trim();
+          if (jdBody) body.jd = jdBody;
+          const res = await api("POST", "/applications/manual", body);
+          appId = st.created = res.application.id;
+          st.statusDone = true;
+          st.sentFields = fields;
+          st.sentJd = jdBody;
+          picker.setAppId(appId);
+          upsert(res.application);
+          // Saved now: company, title, link, location and status change through the detail.
+          for (const c of [company, title, link, location, status]) c.disabled = true;
+        } else {
+          await saveChanges(appId, st, fields, jdBody);
+        }
+        const up = await uploadAll(appId, picker);
+        if (up.application) upsert(up.application);
+        st.dirty = false;
+        st.saving = false;
+        dlg.close("saved");
+        toast("Added: " + title.value.trim() + " at " + company.value.trim() + ".");
+        for (const note of up.notes) toast(note, "warn", true);
+        navigate("app", appId);
+      } catch (e) {
+        sayIn(line, e.message + (st.statusDone ? " The application itself is saved; Save again to"
+          + " retry the rest." : ""), true);
+      } finally {
+        st.saving = false;
+        saveBtn.disabled = false;
+      }
+    }
+
+    syncDate();
+    dlg.open(opener);
+    company.focus();
+  }
+
+  // ------------------------------------------------------------ CVs view (TRACKER_SPEC 5.6)
+
+  let cvList = null;
+  let cvSeq = 0;
+  let cvSelected = null;
+
+  function buildCvsView() {
+    const sec = el("section", "panel tr-view tr-cvs");
+    sec.id = "tr-cvs";
+    sec.hidden = true;
+    sec.setAttribute("aria-labelledby", "tr-cvs-h");
+    const h = el("h2", "tr-view-title", "CVs");
+    h.id = "tr-cvs-h";
+    h.tabIndex = -1;
+    ui.cvsMsg = el("p", "result-count");
+    ui.cvsMsg.setAttribute("role", "status");
+    const wrap = el("div", "table-wrap");
+    const table = el("table", "jobs tr-cvs-table");
+    table.appendChild(el("caption", "sr-only", "CV files you used"));
+    const thead = el("thead");
+    const tr = el("tr");
+    for (const [cls, text] of [["name", "Name"], ["file", "File"], ["first", "First used"],
+                               ["last", "Last used"], ["uses", "Used for"], ["preview", "Preview"]]) {
+      const th = el("th", "tr-cv-" + cls, text);
+      th.scope = "col";
+      tr.appendChild(th);
+    }
+    thead.appendChild(tr);
+    ui.cvsBody = el("tbody");
+    table.append(thead, ui.cvsBody);
+    wrap.appendChild(table);
+    ui.cvsTable = table;
+    const prev = el("section", "tr-section tr-cv-preview");
+    ui.cvsPreviewTitle = el("h3", "", "Preview");
+    ui.cvsViewer = el("div", "tr-viewer");
+    ui.cvsViewer.appendChild(el("p", "muted", "Choose a CV to preview it."));
+    prev.append(ui.cvsPreviewTitle, ui.cvsViewer);
+    sec.append(h, hint("One row per distinct CV file: the same file used for several applications"
+      + " counts once. Give each a name you recognize, e.g. \"CV v3 – packaging\"."), ui.cvsMsg, wrap, prev);
+    return sec;
+  }
+
+  async function loadCvs() {
+    const seq = ++cvSeq;
+    if (needsSetup) {
+      ui.cvsBody.textContent = "";
+      ui.cvsTable.hidden = true;
+      sayIn(ui.cvsMsg, "Set up a data folder first (Settings).", true);
+      return;
+    }
+    sayIn(ui.cvsMsg, "Loading…");
+    try {
+      const res = await api("GET", "/cvs");
+      if (seq !== cvSeq) return;
+      cvList = Array.isArray(res.cvs) ? res.cvs.filter((c) => c && typeof c.sha256 === "string") : [];
+    } catch (e) {
+      if (seq !== cvSeq) return;
+      sayIn(ui.cvsMsg, "Could not load the CVs: " + e.message, true);
+      return;
+    }
+    renderCvs();
+  }
+
+  function cvUses(c) {
+    const seen = new Set();
+    const out = [];
+    for (const u of Array.isArray(c.uses) ? c.uses : []) {
+      if (!u || typeof u.app_id !== "string" || seen.has(u.app_id)) continue;
+      seen.add(u.app_id);
+      out.push(u);
+    }
+    return out;
+  }
+
+  function renderCvs() {
+    const list = cvList || [];
+    ui.cvsBody.textContent = "";
+    ui.cvsTable.hidden = !list.length;
+    sayIn(ui.cvsMsg, list.length ? list.length + (list.length === 1 ? " CV" : " different CVs")
+      : "No CVs saved yet. Add one in the Applied panel or with Add file in an application.");
+    const now = today();
+    for (const c of list) {
+      const tr = el("tr", "tr-cv-row");
+      tr.setAttribute("data-sha", c.sha256);
+      if (c.sha256 === cvSelected) tr.classList.add("is-selected");
+      const shown = str(c.display_name) || "CV";
+      const nameIn = input("text", str(c.name));
+      nameIn.maxLength = 100;
+      nameIn.placeholder = shown;
+      nameIn.setAttribute("aria-label", "Name for " + shown);
+      const saveName = button("Save name", "btn-small", () => renameCv(c, nameIn, saveName),
+                              "Save the name for " + shown);
+      nameIn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          renameCv(c, nameIn, saveName);
+        }
+      });
+      const tdName = el("td", "tr-cv-name");
+      tdName.append(nameIn, " ", saveName);
+      const uses = cvUses(c);
+      const first = uses[0] || {};
+      const tdUses = el("td", "tr-cv-uses");
+      tdUses.appendChild(el("span", "", uses.length + (uses.length === 1 ? " application" : " applications")));
+      const ul = el("ul", "tr-cv-apps");
+      for (const u of uses.slice(0, 10)) {
+        const li = el("li");
+        const a = el("a", "", (str(u.company) || "?") + " · " + (str(u.title) || "(untitled)"));
+        a.href = HASH_PREFIX + "application/" + enc(u.app_id);
+        li.appendChild(a);
+        ul.appendChild(li);
+      }
+      if (uses.length > 10) ul.appendChild(el("li", "muted", "and " + (uses.length - 10) + " more"));
+      tdUses.appendChild(ul);
+      const tdPrev = el("td", "tr-cv-preview-cell");
+      tdPrev.appendChild(button("Preview", "btn-small", () => selectCv(c), "Preview " + shown));
+      tr.append(tdName, el("td", "tr-cv-file", str(first.original_name || (c.preview && c.preview.file))),
+                el("td", "tr-cv-first", c.first_used ? fmtDay(c.first_used, now) : "—"),
+                el("td", "tr-cv-last", c.last_used ? fmtDay(c.last_used, now) : "—"), tdUses, tdPrev);
+      tr.addEventListener("click", (e) => {
+        const t = e.target;
+        if (t && t.closest && t.closest("input, button, a, select, textarea")) return;
+        selectCv(c);
+      });
+      ui.cvsBody.appendChild(tr);
+    }
+    const sel = list.find((c) => c.sha256 === cvSelected);
+    if (!sel) {
+      cvSelected = null;
+      ui.cvsPreviewTitle.textContent = "Preview";
+      ui.cvsViewer.textContent = "";
+      ui.cvsViewer.appendChild(el("p", "muted", list.length ? "Choose a CV to preview it." : ""));
+    }
+  }
+
+  function selectCv(c) {
+    if (!c.preview || typeof c.preview.app_id !== "string" || typeof c.preview.file !== "string") return;
+    cvSelected = c.sha256;
+    for (const tr of ui.cvsBody.querySelectorAll("tr")) {
+      tr.classList.toggle("is-selected", tr.getAttribute("data-sha") === c.sha256);
+    }
+    ui.cvsPreviewTitle.textContent = "Preview: " + (str(c.display_name) || "CV");
+    showFile({id: c.preview.app_id}, {file: c.preview.file, original_name: str(c.display_name) || c.preview.file},
+             ui.cvsViewer);
+  }
+
+  async function renameCv(c, nameIn, btn) {
+    btn.disabled = true;
+    try {
+      const res = await api("PUT", "/cvs/" + enc(c.sha256) + "/name", {name: nameIn.value.trim()});
+      c.name = res.name || null;
+      const firstUse = cvUses(c)[0] || {};
+      c.display_name = res.name || firstUse.original_name || c.display_name;
+      toast(res.name ? "Name saved: " + res.name + "." : "Name removed.");
+      renderCvs();
+      reloadApps();                  // the "CV used" column shows the name
+    } catch (e) {
+      toastError(e);
+      if (btn.isConnected) btn.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------ Settings (TRACKER_SPEC 5.7)
+
+  let settingsData = null;
+  let settingsSeq = 0;
+  let pagesAtLoad = "";             // the page's CSP allows fetches to this Pages origin only
+
+  function buildSettingsView() {
+    const sec = el("section", "panel tr-view tr-settings");
+    sec.id = "tr-settings";
+    sec.hidden = true;
+    sec.setAttribute("aria-labelledby", "tr-settings-h");
+    const h = el("h2", "tr-view-title", "Settings");
+    h.id = "tr-settings-h";
+    h.tabIndex = -1;
+    ui.settingsBody = el("div", "tr-settings-body");
+    sec.append(h, ui.settingsBody);
+    return sec;
+  }
+
+  async function loadSettings() {
+    const seq = ++settingsSeq;
+    ui.settingsBody.textContent = "";
+    ui.settingsBody.appendChild(el("p", "muted", "Loading…"));
+    try {
+      const res = await api("GET", "/settings");
+      if (seq !== settingsSeq) return;
+      settingsData = res;
+    } catch (e) {
+      if (seq !== settingsSeq) return;
+      ui.settingsBody.textContent = "";
+      ui.settingsBody.appendChild(el("p", "tr-error", "Could not load the settings: " + e.message));
+      return;
+    }
+    renderSettings();
+  }
+
+  function setSection(title, id) {
+    const s = el("section", "tr-section tr-set");
+    s.setAttribute("aria-labelledby", id);
+    const h = el("h3", "", title);
+    h.id = id;
+    s.appendChild(h);
+    return s;
+  }
+
+  async function putSettings(patch) {
+    const res = await api("PUT", "/settings", patch);
+    settingsData = res;
+    return res;
+  }
+
+  function renderSettings() {
+    const d = settingsData || {};
+    const s = d.settings && typeof d.settings === "object" ? d.settings : {};
+    const body = ui.settingsBody;
+    const active = document.activeElement;
+    const focusId = active && body.contains(active) ? active.id : "";
+    body.textContent = "";
+
+    // data folder
+    const folderSec = setSection("Data folder", "tr-set-h-folder");
+    if (d.setup_error) folderSec.appendChild(el("p", "tr-error", "This folder can't be used: " + str(d.setup_error)));
+    if (!d.configured && !d.setup_error) folderSec.appendChild(el("p", "tr-warn-text", "No data folder yet."));
+    const folder = input("text", str(s.data_folder));
+    folder.spellcheck = false;
+    folder.autocomplete = "off";
+    const folderLine = statusLine("tr-set-folder-msg");
+    const saveFolder = button("Save folder", "btn tr-primary", () => runAction(saveFolder, folderLine, async () => {
+      const value = folder.value.trim();
+      if (!value) throw new Error("Enter a folder.");
+      if (value === str(s.data_folder) && d.configured && !d.data_folder_override) return "No change.";
+      const ok = await confirmModal("Use " + value + " as the data folder? The tracker switches to it;"
+        + " it does not move applications saved in the current folder (move the folder yourself"
+        + " first to keep them).", "Use this folder", false, saveFolder);
+      if (!ok) return "Not changed.";
+      try {
+        await putSettings({data_folder: value});
+      } catch (e) {
+        if (e.code === "paths_too_long") {
+          throw new Error("Not changed: some file names would be too long for Windows there ("
+            + str(e.body.count) + " of them, e.g. " + str(e.body.longest) + "). Pick a shorter folder path.");
+        }
+        throw e;
+      }
+      await afterSetup();
+      renderSettings();
+      return "Saved. The tracker now uses " + str(settingsData.settings && settingsData.settings.data_folder) + ".";
+    }));
+    const tools = el("div", "tr-tools");
+    if (d.default_data_folder) {
+      tools.appendChild(button("Use the suggested folder", "btn-small", () => {
+        folder.value = str(d.default_data_folder);
+        folder.focus();
+      }));
+    }
+    tools.appendChild(button("Open data folder", "btn-small", (e) => simplePost("/open-data-folder",
+                                                                               "Opened the data folder.", e.currentTarget)));
+    folderSec.append(field("Data folder", folder, "tr-set-folder", "tr-grow"),
+                     hint("Each application gets its own folder here, with the job description and copies"
+                       + " of your files. Not inside the semi-jobs repository (the tracker refuses that)."
+                       + " A OneDrive or Dropbox folder lets you open report.html on your phone."));
+    if (d.data_folder_override) {
+      folderSec.appendChild(hint("This run uses the folder given with --data-folder. Saving here makes"
+        + " a folder the permanent choice."));
+    }
+    folderSec.append(tools, saveFolder, folderLine);
+    body.appendChild(folderSec);
+
+    // job list
+    const jobsSec = setSection("Job list", "tr-set-h-jobs");
+    jobsSec.appendChild(el("p", "", d.jobs_loaded
+      ? "The tracker reads " + str(d.jobs_count) + " open and " + str(d.closed_count)
+        + " recently closed postings from " + str(d.jobs_dir) + "."
+      : "No job list found at " + str(d.jobs_dir) + ". Posting closed and repost hints need it."));
+    const pages = input("url", str(s.pages_url));
+    pages.placeholder = DEFAULT_PAGES_URL;
+    pages.spellcheck = false;
+    const pagesLine = statusLine("tr-set-pages-msg");
+    const savePages = button("Save address", "btn", () => runAction(savePages, pagesLine, async () => {
+      const raw = pages.value.trim();
+      const value = raw ? pagesUrl(raw) : "";
+      if (raw && !value) throw new Error("The address must start with https://, e.g. " + DEFAULT_PAGES_URL);
+      await putSettings({pages_url: value});
+      renderSettings();
+      return value === pagesAtLoad ? "Saved." : "Saved. Reload the page before loading from the new address.";
+    }));
+    const loadLine = statusLine("tr-set-load-msg");
+    const loadPages = button("Load from my published site", "btn", () => runAction(loadPages, loadLine, async () => {
+      if (!pagesAtLoad) throw new Error("Save the address of your published site first, then reload the page.");
+      let res;
+      try {
+        res = await host.loadJobsFrom(pagesAtLoad);
+      } catch (e) {
+        throw new Error("Could not load " + pagesAtLoad + "data/jobs.json (" + (e && e.message ? e.message : e)
+          + "). Check the address; after changing it, reload the page.");
+      }
+      return "Showing " + res.count + " jobs from your published site" + (res.generated_at
+        ? " (updated " + fmtDateTime(res.generated_at) + ")" : "") + " in this tab. Reload the page to go back"
+        + " to the local list.";
+    }));
+    loadPages.disabled = !pagesAtLoad;
+    jobsSec.append(field("Address of your published job site", pages, "tr-set-pages", "tr-grow"),
+                   savePages, pagesLine,
+                   hint("Secondary option: if the local list is old, show the published one in this tab."
+                     + " Posting closed, reposts and Needs attention keep using the local list."),
+                   loadPages, loadLine);
+    body.appendChild(jobsSec);
+
+    // statuses and reminders
+    const stSec = setSection("Statuses and reminders", "tr-set-h-statuses");
+    const list = el("textarea", "tr-textarea");
+    const stList = Array.isArray(s.statuses) ? s.statuses : statuses;
+    list.value = stList.join("\n");
+    list.rows = Math.min(14, stList.length + 2);
+    const stLine = statusLine("tr-set-st-msg");
+    const saveSt = button("Save statuses", "btn", () => runAction(saveSt, stLine, async () => {
+      const parsed = parseStatuses(list.value);
+      if (parsed.error) throw new Error(parsed.error);
+      await putSettings({statuses: parsed.list});
+      statuses = parsed.list.slice();
+      buildStatusFilterOptions();
+      host.rerender({keepPage: true});
+      renderSettings();
+      return "Saved.";
+    }));
+    const stale = input("number", String(s.stale_days === undefined ? "" : s.stale_days));
+    stale.min = "1";
+    stale.max = "365";
+    stale.step = "1";
+    const staleLine = statusLine("tr-set-stale-msg");
+    const saveStale = button("Save", "btn", () => runAction(saveStale, staleLine, async () => {
+      const n = Number(stale.value);
+      if (!Number.isInteger(n) || n < 1 || n > 365) throw new Error("Enter a whole number from 1 to 365.");
+      await putSettings({stale_days: n});
+      reloadAttention();
+      renderSettings();
+      return "Saved.";
+    }));
+    stSec.append(field("Statuses, one per line, in order", list, "tr-set-statuses", "tr-grow"),
+                 hint("Saved and Applied are required. Renaming a status does not change applications"
+                   + " that already have the old name."), saveSt, stLine,
+                 field("Remind me about Applied or Assessment with no change after (days)", stale,
+                       "tr-set-stale"), saveStale, staleLine);
+    body.appendChild(stSec);
+
+    // search and backups
+    const mSec = setSection("Search index and backups", "tr-set-h-maint");
+    const idxLine = statusLine("tr-set-idx-msg");
+    const rebuild = button("Rebuild search index", "btn", () => runAction(rebuild, idxLine, async () => {
+      const res = await api("POST", "/index/rebuild");
+      const c = res.counts && typeof res.counts === "object" ? res.counts : {};
+      const parts = Object.keys(c).filter((k) => typeof c[k] === "number").map((k) => k + " " + c[k]);
+      if (current.view === "applications" && appsQuery.q) runSearch();
+      return "Search index rebuilt" + (parts.length ? " (" + parts.join(", ") + ")." : ".");
+    }));
+    const bkLine = statusLine("tr-set-bk-msg");
+    const backup = button("Back up now", "btn", () => runAction(backup, bkLine, async () => {
+      const res = await api("POST", "/backup");
+      const kept = Array.isArray(res.kept) ? res.kept.length : 0;
+      return "Saved " + str(res.path) + (res.size ? " (" + fmtSize(res.size) + ")" : "") + ". Keeping the"
+        + " newest " + kept + (kept === 1 ? " backup" : " backups") + " in backups/"
+        + (Array.isArray(res.deleted) && res.deleted.length ? "; removed " + res.deleted.length + " older." : ".");
+    }));
+    mSec.append(hint("Search uses " + (d.index_mode === "fts5" ? "full-text search" : d.index_mode === "like"
+      ? "simple matching (full-text search is not available in this Python)" : "an index that is not open yet")
+      + ". Rebuild it if search results look wrong."), rebuild, idxLine,
+                hint("A zip of the data folder goes into its backups/ folder; the newest 10 are kept."),
+                backup, bkLine);
+    body.appendChild(mSec);
+
+    // exports
+    const exSec = setSection("Export", "tr-set-h-export");
+    const withJd = input("checkbox");
+    withJd.id = "tr-set-csv-jd";
+    const withJdLabel = el("label", "tr-check");
+    withJdLabel.append(withJd, " Include the job description text");
+    const csvLine = statusLine("tr-set-csv-msg");
+    const csv = button("Download CSV", "btn", () => runAction(csv, csvLine, async () => {
+      const blob = await api("GET", "/export/csv?include_jd=" + (withJd.checked ? "1" : "0"), undefined,
+                             {blob: true});
+      saveBlob(blob, "job-applications-" + today() + ".csv", "text/csv");
+      return "Downloaded job-applications-" + today() + ".csv.";
+    }));
+    const icsLine = statusLine("tr-set-ics-msg");
+    const ics = button("Export calendar (.ics)", "btn", () => runAction(ics, icsLine, async () => {
+      const res = await api("POST", "/export/ics");
+      const n = Number(res.events) || 0;
+      return "Wrote " + n + (n === 1 ? " event" : " events") + " (interviews and follow-ups) to " + str(res.path)
+        + ". Import that file in your calendar app.";
+    }));
+    exSec.append(hint("One row per application, for a spreadsheet."), withJdLabel, csv, csvLine,
+                 hint("Interviews and follow-up dates as a calendar file in the data folder."), ics, icsLine);
+    body.appendChild(exSec);
+
+    // import marks
+    body.appendChild(importMarksSection());
+
+    // tour
+    const tourSec = setSection("Help", "tr-set-h-help");
+    tourSec.appendChild(button("Show the tour", "btn", (e) => showTour(e.currentTarget)));
+    body.appendChild(tourSec);
+
+    if (focusId) {
+      const again = $(focusId);
+      if (again) again.focus();
+    }
+  }
+
+  function importMarksSection() {
+    const sec = setSection("Import marks from the public site", "tr-set-h-marks");
+    const pick = input("file");
+    pick.accept = ".json,application/json";
+    const line = statusLine();
+    const planBox = el("div", "tr-marks-plan");
+    sec.append(hint("On the public site, use \"Export my marks\" at the bottom of the page, then choose"
+      + " that file here. You see what would happen before anything is saved; existing applications"
+      + " are never changed."), field("Marks file (.json)", pick, "tr-set-marks"), line, planBox);
+    pick.addEventListener("change", async () => {
+      const f = pick.files && pick.files[0];
+      planBox.textContent = "";
+      if (!f) return;
+      let data;
+      try {
+        if (!f.size) throw new Error("That file is empty.");
+        if (f.size > MARKS_FILE_MAX) throw new Error("That file is too large for a marks file.");
+        sayIn(line, "Reading " + f.name + "…");
+        try {
+          data = JSON.parse(await f.text());
+        } catch (e) {
+          throw new Error("That is not a marks file (it is not JSON).");
+        }
+        if (!data || typeof data !== "object" || Array.isArray(data) || !data.marks
+            || typeof data.marks !== "object") {
+          throw new Error("That is not a file from \"Export my marks\".");
+        }
+        let plan;
+        try {
+          plan = await api("POST", "/marks/plan", data);
+        } catch (e) {
+          if (e.status === 400) throw new Error("This marks file can't be read: " + str(e.body.error) + ".");
+          throw e;
+        }
+        sayIn(line, f.name + ": " + marksPlanSummary(plan) + ".");
+        renderMarksPlan(planBox, plan, data, line, pick);
+      } catch (e) {
+        sayIn(line, e.message, true);
+      }
+    });
+    return sec;
+  }
+
+  function renderMarksPlan(box, plan, data, line, pick) {
+    box.textContent = "";
+    const create = Array.isArray(plan.create) ? plan.create : [];
+    const skip = Array.isArray(plan.skip) ? plan.skip : [];
+    const unknown = Array.isArray(plan.unknown) ? plan.unknown : [];
+    if (plan.jobs_loaded === false) {
+      box.appendChild(el("p", "tr-warn-text", "The job list could not be read, so marks can't be matched"
+        + " to jobs. Check the job list in Settings first."));
+    }
+    if (create.length) {
+      box.appendChild(el("h4", "", "Will be added (" + create.length + ")"));
+      const ul = el("ul", "tr-marks-list");
+      for (const c of create.slice(0, 30)) {
+        ul.appendChild(el("li", "", str(c.status) + (c.date ? " " + str(c.date) : "") + " · "
+          + (str(c.company) || "?") + " · " + (str(c.title) || str(c.job_id))));
+      }
+      if (create.length > 30) ul.appendChild(el("li", "muted", "and " + (create.length - 30) + " more"));
+      box.appendChild(ul);
+    }
+    if (skip.length) {
+      box.appendChild(hint(skip.length + " already tracked: left as they are."));
+    }
+    if (unknown.length) {
+      box.appendChild(hint(unknown.length + " unknown: not in the job list (closed more than 30 days ago,"
+        + " or from another site). They are not imported."));
+    }
+    const go = button(create.length ? "Import " + create.length + (create.length === 1 ? " application"
+      : " applications") : "Nothing to import", "btn tr-primary", () => runAction(go, line, async () => {
+      const res = await api("POST", "/marks/import", data);
+      const n = (k) => (Array.isArray(res[k]) ? res[k].length : 0);
+      box.textContent = "";
+      pick.value = "";
+      await reloadApps();
+      reloadAttention();
+      return "Imported: " + n("created") + " added, " + n("skipped") + " already tracked, " + n("unknown")
+        + " unknown.";
+    }));
+    go.disabled = !create.length;
+    box.appendChild(go);
+  }
+
+  // ------------------------------------------------------------ first run and tour (TRACKER_SPEC 9)
+
+  let firstRunOpen = false;
+
+  /** Asks for the data folder (default shown) and confirms the Pages URL. */
+  function firstRunDialog(opener) {
+    if (firstRunOpen) return;
+    firstRunOpen = true;
+    const s = setupState || {};
+    const dlg = modal("Welcome: set up the tracker", "tr-firstrun tr-wide");
+    dlg.onClose(() => { firstRunOpen = false; });
+    const folder = input("text", str(s.data_folder || s.default_data_folder));
+    folder.spellcheck = false;
+    folder.autocomplete = "off";
+    const pages = input("url", str(s.pages_url) || DEFAULT_PAGES_URL);
+    pages.spellcheck = false;
+    const err = el("p", "tr-error");
+    err.setAttribute("role", "alert");
+    err.hidden = true;
+    dlg.body.appendChild(el("p", "", "The tracker keeps your applications on this computer only, in a data"
+      + " folder you choose. Each application gets its own folder with the job description and copies of"
+      + " your files."));
+    if (s.setup_error) dlg.body.appendChild(el("p", "tr-error", "The folder in your settings can't be used: "
+      + str(s.setup_error)));
+    dlg.body.append(field("Data folder", folder, "tr-fr-folder"),
+                    hint((s.default_data_folder ? "Suggested: " + str(s.default_data_folder) + ". " : "")
+                      + "Not inside the semi-jobs repository. A folder in OneDrive or Dropbox lets you"
+                      + " read report.html on your phone."),
+                    field("Your published job site (confirm or correct)", pages, "tr-fr-pages"),
+                    hint("Used by \"Load from my published site\" in Settings."), err);
+    const save = async () => {
+      const value = folder.value.trim();
+      const raw = pages.value.trim();
+      const url = raw ? pagesUrl(raw) : "";
+      err.hidden = true;
+      if (!value) {
+        err.textContent = "Enter a folder.";
+        err.hidden = false;
+        folder.focus();
+        return;
+      }
+      if (raw && !url) {
+        err.textContent = "The address must start with https://.";
+        err.hidden = false;
+        pages.focus();
+        return;
+      }
+      ok.disabled = true;
+      try {
+        const res = await api("POST", "/settings", {data_folder: value, pages_url: url});
+        settingsData = res;
+        if (!res.configured) {
+          throw new Error("That folder can't be used: " + (str(res.setup_error) || "unknown problem") + ".");
+        }
+        dlg.close("saved");
+        await afterSetup();
+        showTour();
+      } catch (e) {
+        err.textContent = e.message;
+        err.hidden = false;
+        ok.disabled = false;
+      }
+    };
+    const ok = button("Save and continue", "btn tr-primary", save);
+    dlg.box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") {
+        e.preventDefault();
+        save();
+      }
+    });
+    dlg.foot.append(button("Not now", "btn", () => dlg.close(null)), ok);
+    dlg.open(opener);
+    folder.focus();
+  }
+
+  /** After the data folder changed: reload everything that depends on it. */
+  async function afterSetup() {
+    try {
+      setupState = await api("GET", "/setup-state");
+    } catch (e) { /* keep the old state */ }
+    needsSetup = Boolean(setupState && setupState.needs_setup);
+    if (needsSetup) showSetupNotice();
+    else ui.setup.hidden = true;
+    if (!needsSetup) {
+      await reloadApps();
+      reloadAttention();
+    }
+    if (current.view === "cvs") loadCvs();
+  }
+
+  /** One screen on how the tracker works (shown once after the first-run setup;
+   *  Settings > Show the tour shows it again). */
+  function showTour(opener) {
+    const dlg = modal("How the tracker works", "tr-tour");
+    const ul = el("ul", "tr-tour-list");
+    for (const [head, text] of [
+      ["Jobs:", "every job has a Status menu. Saved keeps the job and fetches its description; Applied"
+        + " opens a panel for the description, your CV and notes."],
+      ["My applications:", "everything you track, with search, filters and Needs attention (follow-ups"
+        + " due, no reply for a while, interviews soon, saved jobs whose posting closed)."],
+      ["Details:", "the saved job description, your CV and the status history. Postings disappear; your"
+        + " copy stays."],
+      ["Add manually:", "for jobs that are not in the list (My applications)."],
+      ["CVs:", "each CV file once, with a name you choose and where you used it."],
+      ["Settings:", "data folder, statuses, backups, CSV and calendar export, and importing your marks"
+        + " from the public site."],
+      ["Private:", "everything stays in your data folder on this computer. Quit stops the tracker."],
+    ]) {
+      const li = el("li");
+      li.append(el("strong", "", head), " " + text);
+      ul.appendChild(li);
+    }
+    dlg.body.appendChild(ul);
+    const done = button("Got it", "btn tr-primary", () => dlg.close("ok"));
+    dlg.foot.appendChild(done);
+    dlg.open(opener);
+    done.focus();
   }
 
   // ------------------------------------------------------------ boot
@@ -3093,6 +4026,7 @@ const SemiTracker = (() => {
     appendParts, isApplied, dayOf, sortApps, filterApps, statusCounts, attentionGroups,
     jobSnapshot, extOf, fmtSize, checkFile, guessKind, friendlyError, realDay, isoDate, addDays,
     fmtDay, fmtDateTime, interviewValue, routeOf, ACCEPT, MAX_FILE_BYTES, DEFAULT_STATUSES,
+    changedFields, sameJd, parseStatuses, marksPlanSummary, pagesUrl, DEFAULT_PAGES_URL,
   };
 })();
 

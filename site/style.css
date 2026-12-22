@@ -566,7 +566,7 @@ a.job-title:visited { color: #6b3fb3; }
 
 mark { background: var(--mark-bg); color: var(--mark-text); border-radius: 2px; padding: 0 1px; }
 
-input[type="date"], input[type="text"], input[type="datetime-local"], .tr-textarea, .tr-dialog select,
+input[type="date"], input[type="text"], input[type="url"], input[type="number"], input[type="datetime-local"], .tr-textarea, .tr-dialog select,
 .tr-apps-filters select, .tr-status, .tr-f-status {
   border: 1px solid var(--border);
   background: var(--surface);
@@ -796,6 +796,27 @@ input[type="date"], input[type="text"], input[type="datetime-local"], .tr-textar
 .tr-toast-info { border-left: 4px solid var(--ok); }
 
 .tr-stopped { max-width: 36rem; margin: 15vh auto; padding: 0 1rem; text-align: center; }
+
+/* T5: add manually, CVs, settings, first run */
+.tr-apps-tools { margin: 0 0 .5rem; }
+.tr-hint { font-size: .85rem; margin: .25rem 0 .5rem; max-width: 52rem; }
+.tr-settings-body { max-width: 60rem; }
+.tr-set .field input[type="text"], .tr-set .field input[type="url"] { width: 100%; max-width: 44rem; }
+.tr-set .tr-textarea { max-width: 24rem; }
+.tr-set > .btn, .tr-set > .tr-tools { margin: .25rem 0; }
+.tr-set .tr-status-line { margin: .35rem 0 .75rem; min-height: 1.2em; overflow-wrap: anywhere; }
+.tr-check { display: block; margin: .25rem 0 .5rem; }
+.tr-cvs-table td { vertical-align: top; }
+.tr-cvs-table .tr-cv-name input { width: 14rem; max-width: 100%; }
+.tr-cv-row { cursor: pointer; }
+.tr-cv-row.is-selected { background: var(--accent-bg, rgba(37, 99, 235, .08)); }
+.tr-cv-apps { margin: .25rem 0 0; padding-left: 1.1rem; font-size: .9rem; }
+.tr-cv-preview { margin-top: 1rem; }
+.tr-marks-list { max-height: 16rem; overflow: auto; margin: .25rem 0 .5rem; padding-left: 1.2rem; font-size: .9rem; }
+.tr-marks-plan h4 { margin: .5rem 0 .25rem; font-size: .95rem; }
+.tr-tour-list { margin: 0; padding-left: 1.1rem; line-height: 1.5; }
+.tr-tour-list li { margin-bottom: .4rem; }
+.tr-firstrun .field input { width: 100%; }
 
 @media (max-width: 860px) {
   .tr-detail-grid { grid-template-columns: minmax(0, 1fr); }

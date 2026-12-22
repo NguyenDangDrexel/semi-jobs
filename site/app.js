@@ -24,6 +24,7 @@ const SemiJobs = (() => {
   const FILTERS_KEY = "semi-jobs:filters:v1";
   const MARKS_KEY = "semi-jobs:marks:v1";
   const MARKS_VERSION = 1;        // format read by apptracker/attention.py parse_marks
+  const MAX_MARKS = 20000;        // attention.MAX_MARKS: the tracker refuses bigger files
   const JOBS_URL = "data/jobs.json";
   const STATUS_URL = "data/status.json";
   const TRACKER_SCRIPT = "tracker.js";    // loaded only in tracker mode
@@ -404,18 +405,38 @@ const SemiJobs = (() => {
     return typeof v === "string" && realDay(v) ? v : true;
   }
 
-  /** The "Export my marks" file: {version, exported_at, marks: {job_id:
-   *  {saved, applied}}}, the format apptracker/attention.py parse_marks reads. */
-  function marksExport(m, now) {
+  /** [[job_id, {saved, applied}]] for every exportable mark, sorted by id. */
+  function markEntries(m) {
     const saved = (m && m.saved) || {};
     const applied = (m && m.applied) || {};
     const ids = Array.from(new Set(Object.keys(saved).concat(Object.keys(applied)))).sort();
-    const out = {};
+    const out = [];
     for (const id of ids) {
       if (!id.trim() || id.length > 300) continue;
       const entry = {saved: markValue(saved[id]), applied: markValue(applied[id])};
-      if (entry.saved || entry.applied) out[id] = entry;
+      if (entry.saved || entry.applied) out.push([id, entry]);
     }
+    return out;
+  }
+
+  /** The "Export my marks" file: {version, exported_at, marks: {job_id:
+   *  {saved, applied}}}, the format apptracker/attention.py parse_marks reads.
+   *  At most `limit` (MAX_MARKS) marks: the most recently dated ones. */
+  function marksExport(m, now, limit) {
+    let entries = markEntries(m);
+    const cap = Math.max(0, Math.min(MAX_MARKS, limit === undefined ? MAX_MARKS : limit));
+    if (entries.length > cap) {
+      const when = (e) => {
+        const days = [e[1].saved, e[1].applied].filter((v) => typeof v === "string");
+        return days.length ? days.sort()[days.length - 1] : "";
+      };
+      entries = entries.map((e) => [e, when(e)])
+        .sort((x, y) => (x[1] < y[1] ? 1 : x[1] > y[1] ? -1 : x[0][0] < y[0][0] ? -1 : 1))
+        .slice(0, cap).map((x) => x[0])
+        .sort((x, y) => (x[0] < y[0] ? -1 : 1));
+    }
+    const out = {};
+    for (const [id, entry] of entries) out[id] = entry;
     const when = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
     return {version: MARKS_VERSION, exported_at: when.toISOString().replace(/\.\d{3}Z$/, "Z"),
             marks: out};
@@ -760,7 +781,9 @@ const SemiJobs = (() => {
   /** Downloads the marks as a JSON file built in the page (a Blob URL):
    *  no network request, nothing leaves the browser. */
   function exportMarks() {
-    const data = marksExport(loadMarks(), new Date());
+    const all = loadMarks();
+    const total = markEntries(all).length;
+    const data = marksExport(all, new Date());
     const n = Object.keys(data.marks).length;
     const say = (text) => {
       if (!ui.exportStatus) return;
@@ -783,8 +806,11 @@ const SemiJobs = (() => {
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
-      say("Saved " + fmt(n) + (n === 1 ? " mark" : " marks")
-        + " to a file. Import it in the tracker's Settings.");
+      say(n < total
+        ? "Saved the " + fmt(n) + " most recent of " + fmt(total) + " marks to a file (the tracker"
+          + " imports at most " + fmt(MAX_MARKS) + " at a time). Import it in the tracker's Settings."
+        : "Saved " + fmt(n) + (n === 1 ? " mark" : " marks")
+          + " to a file. Import it in the tracker's Settings.");
     } catch (e) {
       say("Could not create the file in this browser.");
     }
@@ -940,8 +966,12 @@ const SemiJobs = (() => {
     updateCount();
   }
 
-  function refresh() {
+  /** keepPage: show at least as many rows as before and keep the scroll
+   *  position (the tracker re-renders after a status change). */
+  function refresh(keepPage) {
     if (!dataReady) return;
+    const before = keepPage ? shown : 0;
+    const scrollY = keepPage && typeof window.scrollY === "number" ? window.scrollY : null;
     if (!sortedCache[filters.sort]) sortedCache[filters.sort] = sortJobs(jobs, filters.sort);
     const res = filterJobs(sortedCache[filters.sort], filters,
                            {today, marks, trackerMode: Boolean(tracker), track: ext});
@@ -952,6 +982,8 @@ const SemiJobs = (() => {
     ui.table.hidden = view.length === 0;
     ui.empty.hidden = view.length !== 0;
     renderMore();
+    while (shown < Math.min(before, view.length)) renderMore();
+    if (scrollY !== null && typeof window.scrollTo === "function") window.scrollTo(0, scrollY);
   }
 
   // ------------------------------------------------------------ header + options
@@ -1249,6 +1281,28 @@ const SemiJobs = (() => {
     return true;
   }
 
+  /** <pages url>data/<file> for an https:// Pages address, else null. */
+  function pagesDataUrl(base, file) {
+    const b = str(base).trim();
+    if (!/^https:\/\/[^\s/?#]+\.[^\s/?#]+(\/[^\s?#]*)?$/i.test(b)) return null;
+    return b.replace(/\/*$/, "/") + "data/" + file;
+  }
+
+  /** Tracker mode only: shows the job list of the published site instead of
+   *  the local copy (until the page is reloaded). No token or cookie goes there. */
+  function loadJobsFrom(base) {
+    const url = pagesDataUrl(base, "jobs.json");
+    if (!tracker) return Promise.reject(new Error("only in tracker mode"));
+    if (!url) return Promise.reject(new Error("the address must start with https://"));
+    return loadJson(url).then((data) => {
+      if (!data || typeof data !== "object" || !Array.isArray(data.jobs)) {
+        throw new Error("the file has no jobs list");
+      }
+      onJobs(data);
+      return {count: jobs.length, generated_at: str(data.generated_at) || null, url};
+    });
+  }
+
   function jobById(id) {
     if (!jobIndex) {
       jobIndex = new Map();
@@ -1284,13 +1338,14 @@ const SemiJobs = (() => {
     init, dayNumber, localDayNumber, parseLabel, prepareJobs, sortJobs, inTab, filterJobs,
     computeCounts, cleanFilters, filtersToParams, paramsToFilters, hasUrlFilters,
     activeFilterCount, safeUrl, postedInfo, sourceText, DEFAULTS, PAGE_SIZE,
-    trackerConfig, marksExport, markValue, UNTRACKED,
+    trackerConfig, marksExport, markValue, markEntries, pagesDataUrl, UNTRACKED, MAX_MARKS,
     // used by tracker.js (tracker mode only)
     attachTracker, jobById,
     isTrackerMode: () => Boolean(tracker),
     getFilters: () => Object.assign({}, filters),
     updateFilters: (patch) => { if (ui) update(patch); },
-    rerender: () => refresh(),
+    rerender: (opts) => refresh(Boolean(opts && opts.keepPage)),
+    loadJobsFrom,
     showMessage: (text) => { if (ui) showMessage(text); },
   };
 })();

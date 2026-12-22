@@ -53,10 +53,14 @@ and design decisions: README.md.
   public marks and appends `site/tracker.js`, which calls
   `SemiJobs.attachTracker(ext)` (status column, tracker filters kept in the
   personal filters, never in links). tracker.js: one `api()` wrapper (token
-  on every call), views Jobs / My applications / detail (hash
-  `#tracker/...`; T5 adds views with `addView`), dialogs, a DOM-only
-  Markdown renderer (no innerHTML; http(s)/mailto links only, no images).
-  Pure helpers exported for tests/test_tracker_site.py (Node + a fake DOM).
+  on every call), views Jobs / My applications / CVs / Settings / detail
+  (hash `#tracker/...`, `addView`), Add manually, first-run setup + tour
+  (shown once, right after setup), Import marks (plan, then import), a
+  DOM-only Markdown renderer (no innerHTML; http(s)/mailto links only, no
+  images). "Load from my published site" goes through app.js
+  `loadJobsFrom` (no token; the CSP allows the Pages origin saved at page
+  load). Pure helpers exported for tests/test_tracker_site.py and
+  tests/test_tracker_t5_site.py (Node + a fake DOM).
 - `scripts/daily_update.ps1` — THE daily scrape, on the owner's laptop (Windows
   Scheduled Task "semi-jobs daily update", 07:00 local, StartWhenAvailable,
   only when logged on). Publishes only data commits: refuses (exit 1) when not

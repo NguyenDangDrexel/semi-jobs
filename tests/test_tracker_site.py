@@ -60,8 +60,10 @@ def test_tracker_js_talks_only_to_its_api():
     assert code.count('"X-Tracker-Token": cfg.token') == 1
     assert "include_cv" not in code                         # CV-text search is a later feature
     assert "XMLHttpRequest" not in code and "sendBeacon" not in code and "WebSocket" not in code
-    for url in re.findall(r"https?://[^\s\"']+", code):
-        assert url.startswith("http://127.0.0.1"), url      # only an example in a message
+    for url in re.findall(r"https?://[A-Za-z0-9][\w.-]*[^\s\"']*", code):
+        # an example in a message, and the published site's address (only shown and saved;
+        # the page loads from it through app.js loadJobsFrom, without the token)
+        assert url.startswith("http://127.0.0.1") or url == "https://nguyendangdrexel.github.io/semi-jobs/", url
     assert "localStorage" not in code                        # personal data stays on the server
 
 
@@ -69,7 +71,7 @@ def test_tracker_view_names_are_registered():
     code = _code(TRACKER_JS)
     registered = set(re.findall(r'views\.set\("([a-z]+)"', code))
     registered |= set(re.findall(r'addView\("([a-z]+)"', code))
-    assert registered == {"jobs", "applications", "app"}
+    assert registered == {"jobs", "applications", "app", "cvs", "settings"}
     used = set(re.findall(r'current\.view [!=]== "([a-z]+)"', code))
     used |= set(re.findall(r'(?:navigate|showView)\("([a-z]+)"', code))
     used |= set(re.findall(r'view: "([a-z]+)"', code))
