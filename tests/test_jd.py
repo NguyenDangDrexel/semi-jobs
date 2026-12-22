@@ -46,8 +46,8 @@ ASHBY_ID = "5d9f5890-424c-48e3-9ed1-91917b559ebe"
 ASHBY_JOB = {"id": f"Fab2 (formerly Atomic Semi):{ASHBY_ID}", "company": "Fab2 (formerly Atomic Semi)",
              "url": f"https://jobs.ashbyhq.com/Fab2/{ASHBY_ID}"}
 
-# Anything that could become live HTML when the Markdown is shown.
-LIVE_HTML = re.compile(r"<[A-Za-z/!?]")
+# An unescaped "<" outside code: the only way to get HTML (or an autolink).
+LIVE_LT = re.compile(r"(?<!\\)<")
 
 
 def load(name):
@@ -103,7 +103,7 @@ def test_workday_detail_to_markdown():
     assert md.count("\n- ") == 9
     assert "\u00a0" not in md and "\n\n\n" not in md
     assert md.endswith("across development phases\n")
-    assert not LIVE_HTML.search(md)
+    assert not LIVE_LT.search(md) and not jd.unsafe_markdown(md)
 
 
 def test_workday_site_list_and_url_without_locale():
@@ -122,6 +122,12 @@ def test_workday_site_list_and_url_without_locale():
     "https://evil.example.com/en-US/External/job/X_1",                     # other host
     "https://analogdevices.wd1.myworkdayjobs.com/en-US/Other/job/X_1",     # unknown site
     "https://analogdevices.wd1.myworkdayjobs.com/en-US/External",          # no job path
+    "https://analogdevices.wd1.myworkdayjobs.com/en-US/External/job/../../x/y",
+    "https://analogdevices.wd1.myworkdayjobs.com/en-US/External/job/%2e%2e/y",
+    "https://analogdevices.wd1.myworkdayjobs.com/en-US/External/job/a%2Fb",
+    "https://analogdevices.wd1.myworkdayjobs.com/en-US/External/job//y",
+    "http://analogdevices.wd1.myworkdayjobs.com/en-US/External/job/X_1",   # not https
+    "https://[analogdevices/en-US/External/job/X_1",                       # urlsplit ValueError
     "",
 ])
 def test_workday_bad_url_is_a_fetch_error_without_request(url):
@@ -155,7 +161,7 @@ def test_greenhouse_content_is_unescaped_then_converted():
     assert "Passage\u2122, capable of connecting" in md
     assert "\n\nIn this role, you will work on leading-edge packaging technologies" in md
     assert "thermo-mechanical analysis" in md
-    assert "&lt;" not in md and not LIVE_HTML.search(md)
+    assert "&lt;" not in md and not LIVE_LT.search(md) and not jd.unsafe_markdown(md)
 
 
 def test_greenhouse_id_from_url_when_source_id_is_not_numeric():
@@ -201,6 +207,32 @@ def test_lever_plain_fallback_and_eu_region():
     assert "Singapore citizens to apply." in out["markdown"]
 
 
+RIGETTI_ID = "737e2452-a69a-4e87-81ac-eae4e5029dd2"
+
+
+def test_lever_relevant_posting_and_keyword_match():
+    """A real (trimmed) packaging posting from a public Lever board (Rigetti)."""
+    from apptracker import cvtext
+    company = {"name": "Rigetti", "platform": "lever", "slug": "rigetti"}
+    job = {"id": f"Rigetti:{RIGETTI_ID}", "company": "Rigetti",
+           "url": f"https://jobs.lever.co/rigetti/{RIGETTI_ID}"}
+    url = f"https://api.lever.co/v0/postings/rigetti/{RIGETTI_ID}"
+    out, http = fetch(job, {url: load("jd_lever_posting_rigetti.json")}, companies=[company])
+    md = out["markdown"]
+    assert http.calls[0][0] == url
+    assert md.startswith("As a Packaging Engineer, you will be working in our cutting edge")
+    assert "\n\n### Key Responsibilities\n\n- Take ownership of assembly and packaging" in md
+    assert "\n\n### About You\n\n- At least 7+ years" in md
+    assert "- Strong background in SPC and DOE methodologies, GR&R," in md
+    assert md.endswith("**About Rigetti**\n\nRigetti Computing is a pioneer in full-stack "
+                       "quantum computing.\n")
+    cv = "Packaging engineer: wire bonding, flip chip, solder reflow, SPC, Python, SolidWorks"
+    assert cvtext.keyword_match(md, cv, company="Rigetti") == {
+        "in_cv": ["packaging", "flip chip", "solder", "SPC", "SolidWorks", "Python"],
+        "missing": ["process integration", "assembly", "MEMS", "metrology", "TCB", "SMT",
+                    "DOE", "GR&R", "JMP", "Google Docs"]}
+
+
 def test_lever_error_body():
     url = f"https://api.lever.co/v0/postings/leverco/{LEVER_ID}"
     with pytest.raises(jd.JDFetchError):
@@ -223,12 +255,32 @@ def test_ashby_matches_the_job_by_id():
     assert "[Sam Zeloof](https://www.youtube.com/@SamZeloof)" in out["markdown"]
 
 
+ETCH_ID = "ddeb1ae2-7342-40ec-a223-dce512d7f1a3"
+
+
+def test_ashby_relevant_posting_and_keyword_match():
+    """fab2's etch process posting (trimmed): real terms through the whole path."""
+    from apptracker import cvtext
+    job = {"id": f"Fab2 (formerly Atomic Semi):{ETCH_ID}", "company": "Fab2 (formerly Atomic Semi)",
+           "url": f"https://jobs.ashbyhq.com/Fab2/{ETCH_ID}"}
+    out, _ = fetch(job, {ASHBY_URL: load("jd_ashby_board.json")})
+    md = out["markdown"]
+    assert "**About the role**\n\nAs a Process Development Engineer, Etch at fab2" in md
+    assert "\n- Experience operating dry etch, thin film deposition, and lithography tools\n" in md
+    assert md.endswith("- Familiarity with key metrology such as ellipsometry, profilometry, "
+                       "SEM, etc\n")
+    cv = "Etching (RIE), thin-film deposition, photolithography and lithography; SEM imaging"
+    assert cvtext.keyword_match(md, cv, company="Fab2 (formerly Atomic Semi)") == {
+        "in_cv": ["etch", "thin film", "lithography", "SEM"],
+        "missing": ["process development", "metrology", "yield", "R&D", "Materials Science"]}
+
+
 def test_ashby_plain_fallback_and_missing_posting():
     data = load("jd_ashby_board.json")
     data["jobs"][1]["descriptionHtml"] = ""
     data["jobs"][1]["descriptionPlain"] = "Line <one>\n\nLine two"
     out, _ = fetch(ASHBY_JOB, {ASHBY_URL: data})
-    assert out["markdown"] == "Line &lt;one>\n\nLine two\n"
+    assert out["markdown"] == "Line \\<one>\n\nLine two\n"
     gone = dict(ASHBY_JOB, id="Fab2 (formerly Atomic Semi):00000000-dead",
                 url="https://jobs.ashbyhq.com/Fab2/00000000-dead")
     with pytest.raises(jd.JDFetchError, match="no longer"):
@@ -291,6 +343,75 @@ def test_auto_uses_resolution_cache_then_url(tmp_path):
         fetch({"id": "Auto Co:1", "company": "Auto Co", "url": "https://autoco.example/x"}, {})
 
 
+@pytest.mark.parametrize("url", [
+    "https://greenhouse.io.evil.example/../jobs/1",
+    "https://evil.example/x?h=greenhouse.io",
+    "https://notlever.co/../../x/abc-def",
+    "https://boards.greenhouse.io/..%2F..%2Fevil/jobs/55",
+    "https://jobs.ashbyhq.com/../x/1",
+    "https://jobs.lever.co.evil.example/acme/1",
+    "javascript://boards.greenhouse.io/acme/jobs/1",
+    "http://[bad",
+    None,
+])
+def test_auto_refuses_unknown_hosts_and_bad_slugs(url):
+    http = FakeHttp({})
+    with pytest.raises(jd.JDUnavailable):
+        jd.fetch_description({"id": "Auto Co:55", "company": "Auto Co", "url": url}, http,
+                             companies=COMPANIES)
+    assert http.calls == []
+
+
+def test_board_from_url():
+    assert jd.board_from_url("https://job-boards.greenhouse.io/acme/jobs/1") == ("greenhouse", "acme", None)
+    assert jd.board_from_url("https://boards.eu.greenhouse.io/acme/jobs/1") == ("greenhouse", "acme", None)
+    assert jd.board_from_url("https://jobs.eu.lever.co/acme/x") == ("lever", "acme", "eu")
+    assert jd.board_from_url("https://JOBS.ASHBYHQ.COM/Acme_1/x") == ("ashby", "Acme_1", None)
+
+
+@pytest.mark.parametrize("cache", [{"Auto Co": "greenhouse"}, {"Auto Co": ["x"]}, ["not", "a", "dict"],
+                                   {"Auto Co": {"platform": "greenhouse", "slug": "../evil"}}])
+def test_auto_bad_cache_entries_fall_back_to_the_url(cache):
+    auto_src.STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    auto_src.STATE_PATH.write_text(json.dumps(cache), encoding="utf-8")
+    job = {"id": "Auto Co:abc-1", "company": "Auto Co", "url": "https://jobs.ashbyhq.com/autoco/abc-1"}
+    board = {"jobs": [{"id": "abc-1", "descriptionHtml": "<p>Auto ashby</p>"}]}
+    out, _ = fetch(job, {"https://api.ashbyhq.com/posting-api/job-board/autoco": board})
+    assert out["markdown"] == "Auto ashby\n"
+
+
+@pytest.mark.parametrize("slug", ["", "../x", "a/b", "a b", "a?b=1", None])
+def test_bad_configured_slug_is_a_fetch_error(slug):
+    http = FakeHttp({})
+    with pytest.raises(jd.JDFetchError, match="slug"):
+        jd.fetch_description(GH_JOB, http, companies=[dict(LIGHTMATTER, slug=slug)])
+    assert http.calls == []
+
+
+@pytest.mark.parametrize("content", [
+    '<p>See <a href="https://[company website]">our site</a></p>',
+    '<p>hi <a href="http://[bad">t</a></p>',
+    "<div>" * 3000 + "deep text" + "</div>" * 3000,
+    "<ul><li>" * 600 + "deep item" + "</li></ul>" * 600,
+    "<table><tr><td>" * 400 + "cell" + "</td></tr></table>" * 400,
+])
+def test_hostile_markup_never_escapes_the_contract(content):
+    out, _ = fetch(GH_JOB, {GH_URL: {"content": html.escape(content)}})
+    assert not jd.unsafe_markdown(out["markdown"]) and not LIVE_LT.search(out["markdown"])
+    assert re.search(r"our site|t|deep text|deep item|cell", out["markdown"])
+
+
+def test_any_unexpected_error_becomes_jdfetcherror(monkeypatch):
+    def boom(*a, **k):
+        raise RecursionError("maximum recursion depth exceeded")
+    monkeypatch.setattr(jd, "html_to_markdown", boom)
+    with pytest.raises(jd.JDFetchError, match="RecursionError"):
+        fetch(GH_JOB, {GH_URL: {"content": "&lt;p&gt;x&lt;/p&gt;"}})
+    monkeypatch.setattr(jd, "find_company", lambda *a, **k: (_ for _ in ()).throw(KeyError("x")))
+    with pytest.raises(jd.JDFetchError):
+        fetch(GH_JOB, {})
+
+
 def test_company_lookup_uses_companies_yaml():
     """Without `companies`, the real config/companies.yaml is read (offline)."""
     assert jd.find_company("micron")["platform"] == "workday"
@@ -325,19 +446,106 @@ EVIL = (
 
 def test_untrusted_html_never_survives_as_live_html():
     md = jd.html_to_markdown(EVIL)
-    # 1. nothing in the Markdown can open an HTML tag, comment or declaration
-    assert not LIVE_HTML.search(md), md
+    # 1. no unescaped "<" anywhere (there is no code here), and the safety net agrees
+    assert not LIVE_LT.search(md), md
+    assert not jd.unsafe_markdown(md)
     # 2. active content is gone with its contents
     for gone in ('alert("pwned")', "display:none", "frame text", "pixel.gif", "alert(2)",
                  "alert(3)", "obj", "Go", "javascript:", "data:", "alert(4)", "alert(5)",
                  "steal", "onclick", "onmouseover", "onload", "noscript text", "tpl", "evil.example"):
         assert gone not in md, gone
-    # 3. text survives; literal tags in the JD text only as escaped text
+    # 3. text survives; literal tags in the JD text only as backslash-escaped text
     assert "Intro **bold**" in md
     assert "js link" in md and "[ok link](https://ok.example/x)" in md and "data link" in md
     assert "logo" in md                                   # image -> its alt text
-    assert "Literal text: &lt;script>alert(6)&lt;/script> and &lt;img src=x onerror=alert(7)>" in md
-    assert "3 < 4 > 2" in md                              # a bare "<" is harmless text
+    assert r"Literal text: \<script>alert(6)\</script> and \<img src=x onerror=alert(7)>" in md
+    assert r"and 3 \< 4 > 2" in md
+
+
+@pytest.mark.parametrize("raw,expected", [
+    # Markdown syntax in the JD's text is escaped, so it never becomes a link/image/definition
+    ("<p>[click](javascript:alert(1))</p>", r"\[click\](javascript:alert(1))"),
+    ("<p>[click](data:text/html;base64,PHNjcmlwdD4=)</p>", r"\[click\](data:text/html;base64,PHNjcmlwdD4=)"),
+    ("<p>[x]</p><p>[x]: javascript:alert(1)</p>", "\\[x\\]\n\n\\[x\\]: javascript:alert(1)"),
+    ("<p>![t](https://evil.example/pixel.png)</p>", r"!\[t\](https://evil.example/pixel.png)"),
+    ('<img alt="![t](https://evil.example/p.png)" src="x">', r"!\[t\](https://evil.example/p.png)"),
+    ("<p>\\[x\\](javascript:1)</p>", r"\\\[x\\\](javascript:1)"),       # text backslashes doubled
+    ("<p>&lt;javascript:alert(1)&gt;</p>", r"\<javascript:alert(1)>"),    # no autolink
+    ("<p>&#60;script&#62;x&#60;/script&#62;</p>", r"\<script>x\</script>"),
+    ("<p>&amp;#60;script&amp;#62; &amp;lt;b&amp;gt; AT&amp;T</p>", r"\&#60;script\&#62; \&lt;b\&gt; AT&T"),
+    ("<p>&lt;![CDATA[x]]&gt; &lt;!-- c --&gt;</p>", r"\<!\[CDATA\[x\]\]> \<!-- c -->"),
+    ("<p>use `rm -rf` here</p>", r"use \`rm -rf\` here"),
+    ("<p>a*b*c and snake_case</p>", r"a\*b\*c and snake\_case"),
+    # hostile hrefs: the link is dropped, its text kept
+    ('<a href="http://a.com/x) [y](javascript:alert(1)">t</a>', "t"),
+    ('<a href="http://a.com/x\n\n[y](javascript:alert(1))">t</a>', "t"),
+    ('<a href="http://a.com/ x">t</a>', "t"),
+    ('<a href="http://[bad">t</a>', "t"),
+    ('<a href="https://[company website]">our site</a>', "our site"),
+    ('<a href="mailto:x@y.com?body=<script>">m</a>', "m"),
+    ('<a href="https://a.com/x&quot;y">q</a>', "q"),
+    ('<a href="/relative/path">rel</a>', "rel"),
+    ('<a href="  JAVASCRIPT:alert(1)">js</a>', "js"),
+    ('<a href="https://ok.com" title="x&quot; onmouseover=&quot;alert(1)">t</a>', "[t](https://ok.com)"),
+    ('<a href="https://ok.com">&lt;img src=x onerror=alert(1)&gt;</a>',
+     r"[\<img src=x onerror=alert(1)>](https://ok.com)"),
+    ('<a href="mailto:jobs@example.com">mail us</a>', "[mail us](mailto:jobs@example.com)"),
+])
+def test_markdown_escaping_and_links(raw, expected):
+    md = jd.html_to_markdown(raw)
+    assert md == expected + "\n"
+    assert not jd.unsafe_markdown(md)
+
+
+def test_code_keeps_angle_brackets_literally():
+    """Code is shown as text by any renderer: "<" stays raw there (MINOR 4)."""
+    md = jd.html_to_markdown("<pre><code>&lt;script&gt;alert(1)&lt;/script&gt;</code></pre>")
+    assert md == "```\n<script>alert(1)</script>\n```\n"
+    md = jd.html_to_markdown("<p>run <code>&lt;img src=x onerror=alert(1)&gt;</code> now</p>")
+    assert md == "run `<img src=x onerror=alert(1)>` now\n"
+    assert not jd.unsafe_markdown(md)
+
+
+def test_code_cannot_break_out_of_its_fence():
+    md = jd.html_to_markdown("<pre>```\n&lt;script&gt;alert(1)&lt;/script&gt;\n````\nx</pre>")
+    assert md == "`````\n```\n<script>alert(1)</script>\n````\nx\n`````\n"
+    assert not jd.unsafe_markdown(md)
+    md = jd.html_to_markdown("<p><code>a ``x`` b\n&lt;script&gt;y&lt;/script&gt;</code></p>")
+    assert "\n" not in md.strip()                          # inline code stays on one line
+    assert md.strip().startswith("```") and not jd.unsafe_markdown(md)
+
+
+def test_code_inside_table_and_list_stays_safe():
+    md = jd.html_to_markdown("<table><tr><td><pre>&lt;script&gt;x&lt;/script&gt;\n"
+                             "&lt;img onerror=1&gt;</pre></td></tr></table>"
+                             "<ul><li>item<pre>&lt;b&gt;\nmore</pre></li></ul>")
+    assert not jd.unsafe_markdown(md)
+
+
+def test_unsafe_markdown_detector():
+    assert jd.unsafe_markdown("a <b>")
+    assert jd.unsafe_markdown("![x](https://e.example/p.png)")
+    assert jd.unsafe_markdown("[x](javascript:alert(1))")
+    assert jd.unsafe_markdown("[x]: https://e.example")
+    assert jd.unsafe_markdown("[x] (https://ok.example)")         # unbalanced brackets
+    assert not jd.unsafe_markdown(r"a \<b> [ok](https://ok.example) `<i>`")
+    assert not jd.unsafe_markdown("```\n<script>\n```\n")
+    assert jd.unsafe_markdown("```\n<script>\n```\n<b>")
+
+
+def test_fallback_to_escaped_plain_text(monkeypatch):
+    def broken(self, soup):
+        raise RecursionError("deep")
+    monkeypatch.setattr(jd._Converter, "convert_soup", broken)
+    md = jd.html_to_markdown('<p>Use <b>[x](javascript:1)</b> &lt;script&gt; a_b</p>'
+                             '<a href="https://ok.example">link</a>')
+    assert md == "Use \\[x\\](javascript:1) \\<script> a\\_b\nlink\n"
+    assert not jd.unsafe_markdown(md)
+
+
+def test_unescape_markdown_for_plain_text():
+    md = jd.html_to_markdown("<p>C++ &lt;b&gt; [x] a_b `c` AT&amp;T &amp;lt;</p>")
+    assert jd.unescape_markdown(md) == "C++ <b> [x] a_b `c` AT&T &lt;\n"
 
 
 def test_untrusted_greenhouse_content_through_fetch():
@@ -346,9 +554,9 @@ def test_untrusted_greenhouse_content_through_fetch():
                           '<p>&lt;script&gt;alert(2)&lt;/script&gt;</p>')
     out, _ = fetch(GH_JOB, {GH_URL: {"content": content}})
     assert "<script>alert(1)</script>" in out["html"]     # the original is kept as-is (untrusted)
-    assert not LIVE_HTML.search(out["markdown"])
+    assert not LIVE_LT.search(out["markdown"]) and not jd.unsafe_markdown(out["markdown"])
     assert "alert(1)" not in out["markdown"]
-    assert "&lt;script>alert(2)&lt;/script>" in out["markdown"]
+    assert r"\<script>alert(2)\</script>" in out["markdown"]
 
 
 def test_markdown_text_is_sanitized():

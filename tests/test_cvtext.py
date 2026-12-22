@@ -40,9 +40,9 @@ QUALIFICATIONS AND REQUIREMENTS FOR THE ROLE
 
 EXPECTED = {
     "in_cv": ["thermal", "packaging", "CFD", "heat transfer", "warpage", "solder",
-              "Ansys Fluent", "COMSOL", "SEM", "MATLAB"],
+              "Ansys Fluent", "ANSYS", "COMSOL", "SEM", "MATLAB"],
     "missing": ["multiphysics", "2.5D", "3D IC", "thermo-mechanical", "OSAT",
-                "Ansys Icepak", "FIB", "TEM", "FMEA", "JMP", "SPC", "LabVIEW"],
+                "Ansys Icepak", "Icepak", "FIB", "TEM", "FMEA", "JMP", "SPC", "LabVIEW"],
 }
 
 
@@ -211,25 +211,24 @@ def test_noise_is_filtered():
 def test_role_terms_case_insensitive_with_plural_and_hyphen():
     jd_text = "Develop thin films and Thin-Film stacks for CMP and etch."
     result = cvtext.keyword_match(jd_text, "Built thin film processes; cmp; Etching")
-    assert result == {"in_cv": ["thin films", "thin film", "CMP"], "missing": ["etch"]}
+    # "thin films"/"Thin-Film" share a stem: one chip; CV "Etching" satisfies "etch"
+    assert result == {"in_cv": ["thin films", "CMP", "etch"], "missing": []}
 
 
 def test_short_tool_acronyms_are_case_sensitive_in_cv():
     jd_text = "You will use the FIB and SEM tools and Abaqus FEA."
     assert cvtext.keyword_match(jd_text, "fib sem FEA") == {
-        "in_cv": ["FEA"], "missing": ["FIB", "SEM", "Abaqus FEA"]}
+        "in_cv": ["FEA"], "missing": ["FIB", "SEM", "Abaqus FEA", "Abaqus"]}
 
 
 def test_company_initials_and_link_texts(tmp_path):
     md = jd.html_to_markdown(json.loads((FIX / "jd_workday_detail.json").read_text(
         encoding="utf-8"))["jobPostingInfo"]["jobDescription"])
     result = cvtext.keyword_match(md, "SolidWorks, ANSYS, packaging, DOE", company="Analog Devices")
-    assert result["in_cv"] == ["packaging", "SolidWorks", "ANSYS", "DOE"]
-    assert result["missing"][:5] == ["reliability", "yield", "package", "OSAT", "assembly"]
-    for tool in ("CAD", "PFMEA", "SPC", "RCA"):
-        assert tool in result["missing"]
-    chips = result["in_cv"] + result["missing"]
-    assert "ADI" not in chips and "LinkedIn" not in chips
+    assert result == {"in_cv": ["packaging", "SolidWorks", "ANSYS", "DOE"],
+                      "missing": ["reliability", "yield", "OSAT", "assembly", "CAD", "PFMEA",
+                                  "SPC", "RCA"]}
+    # no ticker, link text or business unit ("...at the Intelligent Edge. ADI combines...")
 
 
 def test_custom_filters_file(tmp_path):
@@ -263,7 +262,7 @@ def test_tool_terms_are_capped():
 
 def test_long_title_case_runs_are_not_phrases():
     jd_text = "Join Our Amazing World Class Team Of Builders today, using Ansys Fluent."
-    assert cvtext.keyword_match(jd_text, "cv")["missing"] == ["Ansys Fluent"]
+    assert cvtext.keyword_match(jd_text, "cv")["missing"] == ["Ansys Fluent", "ANSYS"]
 
 
 def test_live_noise_rules():
@@ -274,3 +273,136 @@ def test_live_noise_rules():
                "in the Bay Area. We use ANSYS and COMSOL.")
     result = cvtext.keyword_match(jd_text, "cv", company="Micron")
     assert result["missing"] == ["PECVD", "SIMS", "ANSYS", "COMSOL"]
+
+
+
+# ---------------------------------------------------------------- review fixes (T2)
+
+@pytest.mark.parametrize("jd_term,cv_text,hit", [
+    ("package", "IC packaging engineer", True),
+    ("package", "designed packages", True),
+    ("packaging", "package design", True),
+    ("assembly", "die assemblies and assembled modules", True),
+    ("etch", "dry etching", True),
+    ("metrology", "metrologist", True),
+    ("thin film", "thin-films lab", True),
+    ("yield", "yields", True),
+    ("GaN", "gang of four", False),            # 3-letter terms: only an "s" plural
+    ("GaN", "GaNs", True),
+    ("etch", "sketch", False),
+    ("reliability", "reliable", False),
+])
+def test_role_terms_match_forms_of_the_same_stem(jd_term, cv_text, hit):
+    result = cvtext.keyword_match(f"We need {jd_term} experience.", cv_text)
+    assert (result["in_cv"] != []) is hit, result
+
+
+def test_known_tools_any_case_and_spelling():
+    jd_text = ("Scripting in python or Matlab, C++ and C# a plus. Solid Works and minitab. "
+               "You excel at Excel. Use JMP.")
+    result = cvtext.keyword_match(jd_text, "PYTHON, matlab, SolidWorks, excel")
+    assert result == {"in_cv": ["Python", "MATLAB", "SolidWorks"],
+                      "missing": ["C++", "C#", "Minitab", "Excel", "JMP"]}
+
+
+def test_company_sentences_and_about_sections_give_no_phrases():
+    jd_text = ("**About Analog Devices**\n\nWe lead Precision Signal Chains everywhere.\n\n"
+               "**About the Role**\n\nRun Ansys Fluent models. ADI drives the Intelligent Edge "
+               "with SPC. Analog Devices builds Edge Computing Platforms.\n")
+    result = cvtext.keyword_match(jd_text, "cv", company="Analog Devices")
+    assert result["missing"] == ["Ansys Fluent", "ANSYS", "SPC"]
+
+
+def test_jd_backslash_escapes_are_removed_first():
+    md = jd.html_to_markdown("<p>Tools: <a href='https://x.example'>LinkedIn</a> a_b_c "
+                             "[SPC] COMSOL_Multiphysics and &lt;JMP&gt;</p>")
+    assert "\\[SPC\\]" in md and "\\<JMP>" in md and "a\\_b\\_c" in md
+    result = cvtext.keyword_match(md, "JMP")
+    assert result == {"in_cv": ["JMP"], "missing": ["multiphysics", "SPC", "COMSOL"]}
+
+
+def test_text_is_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(cvtext, "MAX_CHARS", 1000)
+    (tmp_path / "cv.txt").write_text("COMSOL " * 1000, encoding="utf-8")
+    text, note = cvtext.extract_text(tmp_path / "cv.txt")
+    assert note == "" and len(text) == 1000
+
+
+def make_pdf_bomb(path: Path, pages: int, per_page: int) -> Path:
+    """Small file, every page sharing one Flate stream that inflates to per_page bytes."""
+    import zlib
+    content = b"BT /F1 12 Tf 10 10 Td (Ansys Fluent COMSOL) Tj ET\n"
+    comp = zlib.compress(content * (per_page // len(content)), 9)
+    kids = " ".join(f"{4 + i} 0 R" for i in range(pages)).encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [" + kids + b"] /Count %d >>" % pages,
+            b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(comp) + comp + b"\nendstream"]
+    objs += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R /Resources "
+             b"<< /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"] * pages
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    for off in offsets:
+        out += b"%010d 00000 n \n" % off
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    path.write_bytes(bytes(out))
+    return path
+
+
+def test_pdf_content_bomb_is_refused_quickly(tmp_path):
+    import time
+    path = make_pdf_bomb(tmp_path / "bomb.pdf", pages=20, per_page=3 * 1024 * 1024)
+    assert path.stat().st_size < 50_000
+    start = time.monotonic()
+    text, note = cvtext.extract_text(path)
+    assert text is None and "too complex" in note
+    assert time.monotonic() - start < 10
+
+
+def test_pdf_total_content_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(cvtext, "MAX_PDF_TOTAL_CONTENT", 1)
+    text, note = cvtext.extract_text(make_pdf(tmp_path / "cv.pdf", CV_LINES))
+    assert text is None and "too complex" in note
+
+
+def test_docx_zip_bomb_is_refused_before_opening(tmp_path, monkeypatch):
+    import zipfile
+    path = tmp_path / "bomb.docx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
+        zf.writestr("word/document.xml", b"0" * (2 * 1024 * 1024))
+    monkeypatch.setattr(cvtext, "MAX_DOCX_UNCOMPRESSED", 1024 * 1024)
+    opened = []
+    monkeypatch.setitem(sys.modules, "docx", type(sys)("docx"))
+    sys.modules["docx"].Document = lambda *a: opened.append(a)
+    text, note = cvtext.extract_text(path)
+    assert text is None and "unpacks to too much data" in note and opened == []
+
+
+def test_docx_with_too_many_parts(tmp_path, monkeypatch):
+    path = make_docx(tmp_path / "cv.docx", CV_LINES)
+    monkeypatch.setattr(cvtext, "MAX_DOCX_ENTRIES", 3)
+    text, note = cvtext.extract_text(path)
+    assert text is None and "too many parts" in note
+
+
+def test_extract_text_with_timeout_returns_text(tmp_path):
+    path = make_pdf(tmp_path / "cv.pdf", CV_LINES)
+    text, note = cvtext.extract_text_with_timeout(path, seconds=60)
+    assert note == "" and "Ansys Fluent, COMSOL" in text
+
+
+def test_extract_text_with_timeout_kills_a_slow_reader(tmp_path):
+    path = make_pdf(tmp_path / "cv.pdf", CV_LINES)
+    text, note = cvtext.extract_text_with_timeout(path, seconds=0)
+    assert text is None and "took longer than 0 s" in note
+
+
+def test_extract_text_with_timeout_bad_input(tmp_path):
+    assert cvtext.extract_text_with_timeout(tmp_path / "missing.pdf", seconds=60)[0] is None
+    text, note = cvtext.extract_text_with_timeout(tmp_path / "cv.rtf", seconds=60)
+    assert text is None and note.startswith("can't read .rtf")
