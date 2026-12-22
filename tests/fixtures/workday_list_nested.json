@@ -1,0 +1,155 @@
+{
+ "total": 190,
+ "jobPostings": [
+  {
+   "title": "Talent Acquisition Coordinator (contract)",
+   "externalPath": "/job/Durham-North-Carolina/Talent-Acquisition-Coordinator--contract-_26-1210",
+   "locationsText": "Durham, North Carolina",
+   "postedOn": "Posted 5 Days Ago",
+   "remoteType": "Hybrid - Remote and Onsite",
+   "bulletFields": [
+    "Fixed Term Employee (Fixed Term)",
+    "26-1210"
+   ]
+  },
+  {
+   "title": "Engineering Manager, Front End Integration",
+   "externalPath": "/job/Marcy-New-York/Engineering-Manager--Front-End-Integration_26-1129",
+   "locationsText": "Marcy, New York",
+   "postedOn": "Posted 12 Days Ago",
+   "bulletFields": [
+    "Regular",
+    "26-1129"
+   ]
+  },
+  {
+   "title": "NPI Product Development Engineer",
+   "externalPath": "/job/Durham-North-Carolina/NPI-Product-Development-Engineer_26-1024",
+   "locationsText": "Durham, North Carolina",
+   "postedOn": "Posted 14 Days Ago",
+   "remoteType": "Hybrid - Remote and Onsite",
+   "bulletFields": [
+    "Regular",
+    "26-1024"
+   ]
+  },
+  {
+   "title": "Culture and Talent Development Specialist",
+   "externalPath": "/job/Durham-North-Carolina/Culture-and-Talent-Development-Specialist_26-1118",
+   "locationsText": "Durham, North Carolina",
+   "postedOn": "Posted 14 Days Ago",
+   "bulletFields": [
+    "Regular",
+    "26-1118"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "workerSubType",
+   "descriptor": "Job Type",
+   "values": [
+    {
+     "descriptor": "Regular",
+     "id": "e3f790771cd801bd42036dc507017304",
+     "count": 178
+    },
+    {
+     "descriptor": "Intern (Fixed Term) (Trainee)",
+     "id": "e3f790771cd801ff87b76cc507017104",
+     "count": 7
+    },
+    {
+     "descriptor": "Fixed Term Employee (Fixed Term)",
+     "id": "e3f790771cd801172e936cc507017004",
+     "count": 2
+    }
+   ]
+  },
+  {
+   "facetParameter": "remoteType",
+   "descriptor": "Remote Type",
+   "values": [
+    {
+     "descriptor": "Hybrid - Remote and Onsite",
+     "id": "792cf74bcf921001b106b853d7660000",
+     "count": 12
+    }
+   ]
+  },
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "Operations / Manufacturing",
+     "id": "e3f790771cd8011f09fbeac407019f03",
+     "count": 94
+    },
+    {
+     "descriptor": "Product Development / Engineering",
+     "id": "e3f790771cd8016329beeac407019d03",
+     "count": 40
+    },
+    {
+     "descriptor": "Finance and Administration",
+     "id": "52d4053c348c0135604f0c6bb6303f27",
+     "count": 25
+    }
+   ]
+  },
+  {
+   "facetParameter": "locationMainGroup",
+   "values": [
+    {
+     "facetParameter": "locations",
+     "descriptor": "Locations",
+     "values": [
+      {
+       "descriptor": "Belfast, Northern Ireland",
+       "id": "78f59ab072431000c938db7fa1270000",
+       "count": 1
+      },
+      {
+       "descriptor": "Chungho, Taiwan",
+       "id": "a60cd32bc10f0133edbee6daf1002f0b",
+       "count": 2
+      },
+      {
+       "descriptor": "CN Shenzhen",
+       "id": "a60cd32bc10f01ccdae283daf100d609",
+       "count": 1
+      }
+     ]
+    },
+    {
+     "facetParameter": "locationCountry",
+     "descriptor": "Country",
+     "values": [
+      {
+       "descriptor": "United States of America",
+       "id": "bc33aa3152ec42d4995f4791a106ed09",
+       "count": 160
+      },
+      {
+       "descriptor": "China",
+       "id": "6cb77610a8a543aea2d6bc10457e35d4",
+       "count": 6
+      },
+      {
+       "descriptor": "France",
+       "id": "54c5b6971ffb4bf0b116fe7651ec789a",
+       "count": 1
+      },
+      {
+       "descriptor": "Germany",
+       "id": "dcc5b7608d8644b3a93716604e78e995",
+       "count": 4
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

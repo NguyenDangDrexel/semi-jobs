@@ -1,0 +1,127 @@
+{
+ "total": 3120,
+ "jobPostings": [
+  {
+   "title": "Senior Data Scientist, Global Operations Intelligence, SMAI",
+   "externalPath": "/job/Fab-10A-Singapore/Senior-Data-Scientist--Global-Operations-Intelligence--SMAI_JR119595",
+   "timeType": "Full time",
+   "locationsText": "Fab 10A, Singapore",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "JR119595"
+   ]
+  },
+  {
+   "title": "Workforce Development Engineer / Senior Engineer - Innovation, Technology and Products Group",
+   "externalPath": "/job/Fab-10A-Singapore/Workforce-Development-Engineer---Senior-Engineer---Innovation--Technology-and-Products-Group_JR120057",
+   "timeType": "Full time",
+   "locationsText": "Fab 10A, Singapore",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "JR120057"
+   ]
+  },
+  {
+   "title": "Data Scientist",
+   "externalPath": "/job/Folsom-CA/Data-Scientist_JR120950",
+   "timeType": "Full time",
+   "locationsText": "Folsom, CA",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "JR120950"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "timeType",
+   "descriptor": "Full/Part-time",
+   "values": [
+    {
+     "descriptor": "Full time",
+     "id": "0674b5cea88e014f9e0580f85d236000",
+     "count": 2807
+    },
+    {
+     "descriptor": "Part time",
+     "id": "0674b5cea88e0145a3d77ff85d235f00",
+     "count": 13
+    }
+   ]
+  },
+  {
+   "facetParameter": "workerSubType",
+   "descriptor": "Job Type",
+   "values": [
+    {
+     "descriptor": "Contractor Type 1",
+     "id": "bff7a31dbdd301e10c844d8c490118f7",
+     "count": 2
+    },
+    {
+     "descriptor": "Contractor Type 2",
+     "id": "bff7a31dbdd30185d9464d8c490117f7",
+     "count": 1
+    },
+    {
+     "descriptor": "Fixed Term (Fixed Term)",
+     "id": "bff7a31dbdd3015b691eafb41a01d081",
+     "count": 14
+    }
+   ]
+  },
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "Accounting/Finance",
+     "id": "bff7a31dbdd3014554cc8d0caa012262",
+     "count": 19
+    },
+    {
+     "descriptor": "Clerical",
+     "id": "bff7a31dbdd301e388578c0caa012062",
+     "count": 65
+    },
+    {
+     "descriptor": "Engineer-Facilities",
+     "id": "bff7a31dbdd301a600c9820caa010e62",
+     "count": 216
+    }
+   ]
+  },
+  {
+   "facetParameter": "locationMainGroup",
+   "values": [
+    {
+     "facetParameter": "locations",
+     "descriptor": "Locations",
+     "values": [
+      {
+       "descriptor": "Boise, ID - Main Site",
+       "id": "bff7a31dbdd301e528c686b46401a808",
+       "count": 475
+      },
+      {
+       "descriptor": "Ahmedabad - MIB, India",
+       "id": "7797c68d45371000f1413adec9aa0000",
+       "count": 1
+      },
+      {
+       "descriptor": "Albany, NY",
+       "id": "866b3993cbb01001a72ef6a52c130000",
+       "count": 11
+      },
+      {
+       "descriptor": "Arizona – Remote",
+       "id": "78d5ef3ed34e0101068bd0896a4a0000",
+       "count": 1
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

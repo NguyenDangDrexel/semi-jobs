@@ -1,0 +1,140 @@
+{
+ "total": 1242,
+ "jobPostings": [
+  {
+   "title": "Associate Test Engineer (SWIFT/Altair)",
+   "externalPath": "/job/Singapore-Singapore/Associate-Test-Engineer--SWIFT-Altair-_2641304",
+   "locationsText": "Singapore, Singapore",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "2641304"
+   ]
+  },
+  {
+   "title": "IDeliver (Tier II) Operations Lead",
+   "externalPath": "/job/Milpitas-CA/IDeliver--Tier-II--Operations-Lead_2645010",
+   "locationsText": "Milpitas, CA",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "2645010"
+   ]
+  },
+  {
+   "title": "Mechanical Design Engineer",
+   "externalPath": "/job/Totowa-NJ/Mechanical-Design-Engineer_2639637",
+   "locationsText": "Totowa, NJ",
+   "postedOn": "Posted Today",
+   "bulletFields": [
+    "2639637"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "Country",
+   "descriptor": "Region",
+   "values": [
+    {
+     "descriptor": "United States of America",
+     "id": "bc33aa3152ec42d4995f4791a106ed09",
+     "count": 528
+    },
+    {
+     "descriptor": "Singapore",
+     "id": "80938777cac5440fab50d729f9634969",
+     "count": 140
+    },
+    {
+     "descriptor": "Taiwan",
+     "id": "a4e08b475d6a4176853c9d1cb9854e02",
+     "count": 130
+    },
+    {
+     "descriptor": "Israel",
+     "id": "084562884af243748dad7c84c304d89a",
+     "count": 79
+    }
+   ]
+  },
+  {
+   "facetParameter": "State_Province_Region",
+   "descriptor": "State/Province/Region",
+   "values": [
+    {
+     "descriptor": "California",
+     "id": "ec3d210e4240442e99a28fa70419aec5",
+     "count": 268
+    },
+    {
+     "descriptor": "Hsinchu County",
+     "id": "f10c4f05312b4a7083975d4031ca5791",
+     "count": 91
+    },
+    {
+     "descriptor": "Michigan",
+     "id": "b8372eef6b5341a39cdc95ac32790cba",
+     "count": 91
+    }
+   ]
+  },
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "Engineering",
+     "id": "bcb876733f8601b7cce000ff551b9f1e",
+     "count": 330
+    },
+    {
+     "descriptor": "Service",
+     "id": "bcb876733f860172f7ff03ff551bb51e",
+     "count": 264
+    },
+    {
+     "descriptor": "Manufacturing",
+     "id": "bcb876733f86014ab61c03ff551baf1e",
+     "count": 214
+    }
+   ]
+  },
+  {
+   "facetParameter": "workerSubType",
+   "descriptor": "Job Type",
+   "values": [
+    {
+     "descriptor": "Regular",
+     "id": "bcb876733f86019ab2b99a52051b260c",
+     "count": 1158
+    },
+    {
+     "descriptor": "Intern (Fixed Term)",
+     "id": "bcb876733f86017814949a52051b230c",
+     "count": 70
+    },
+    {
+     "descriptor": "Fixed Term (Fixed Term)",
+     "id": "bcb876733f86016eb51c9b52051b2b0c",
+     "count": 14
+    }
+   ]
+  },
+  {
+   "facetParameter": "timeType",
+   "descriptor": "Time Type",
+   "values": [
+    {
+     "descriptor": "Full time",
+     "id": "af2f3cf19b62019c1932b08c18175800",
+     "count": 1229
+    },
+    {
+     "descriptor": "Part time",
+     "id": "af2f3cf19b6201e05a17b08c18175700",
+     "count": 13
+    }
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}

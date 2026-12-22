@@ -1,0 +1,39 @@
+{
+ "jobPostingInfo": {
+  "id": "27223091662b10045b4e035a69310000",
+  "title": "Senior System Software Engineer",
+  "jobDescription": "<p>Description removed from fixture.</p>",
+  "location": "India, Pune",
+  "additionalLocations": [
+   "India, Bengaluru"
+  ],
+  "postedOn": "Posted Today",
+  "startDate": "2026-12-22",
+  "timeType": "Full time",
+  "jobReqId": "JR2032146",
+  "jobPostingId": "Senior-System-Software-Engineer_JR2032146",
+  "jobPostingSiteId": "NVIDIAExternalCareerSite",
+  "country": {
+   "descriptor": "India",
+   "id": "c4f78be1a8f14da0ab49ce1162348a5e"
+  },
+  "canApply": true,
+  "posted": true,
+  "includeResumeParsing": true,
+  "jobRequisitionLocation": {
+   "descriptor": "India, Pune",
+   "country": {
+    "descriptor": "India",
+    "id": "c4f78be1a8f14da0ab49ce1162348a5e",
+    "alpha2Code": "IN"
+   }
+  },
+  "externalUrl": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/India-Pune/Senior-System-Software-Engineer_JR2032146"
+ },
+ "hiringOrganization": {
+  "name": "IN02 NVIDIA GraphicsPLtd,Pune",
+  "url": ""
+ },
+ "similarJobs": [],
+ "userAuthenticated": false
+}

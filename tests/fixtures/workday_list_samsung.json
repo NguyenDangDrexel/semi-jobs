@@ -1,0 +1,117 @@
+{
+ "total": 607,
+ "jobPostings": [
+  {
+   "title": "Experienced Tool Install Designer",
+   "externalPath": "/job/1530-FM-973-Taylor-TX-USA/Experienced-Tool-Install-Designer_R123177",
+   "locationsText": "1530 FM 973 Taylor, TX, USA",
+   "postedOn": "Posted Today",
+   "remoteType": "On-site",
+   "bulletFields": [
+    "R123177"
+   ]
+  },
+  {
+   "title": "Logistics Analyst – Transportation Innovation Intern",
+   "externalPath": "/job/3-MacArthur-Place-Santa-Ana-CA-USA/Logistics-Analyst---Transportation-Innovation-Intern_R122866",
+   "locationsText": "3 MacArthur Place, Santa Ana, CA, USA",
+   "postedOn": "Posted Today",
+   "remoteType": "On-site",
+   "bulletFields": [
+    "R122866"
+   ]
+  },
+  {
+   "title": "Sales Data Analyst Intern",
+   "externalPath": "/job/6625-Excellence-Way-Plano-TX-USA/Sales-Data-Analyst-Intern_R122815",
+   "locationsText": "6625 Excellence Way, Plano, TX, USA",
+   "postedOn": "Posted Today",
+   "remoteType": "On-site",
+   "bulletFields": [
+    "R122815"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "Location_Country",
+   "descriptor": "Country / Region",
+   "values": [
+    {
+     "descriptor": "United States of America",
+     "id": "bc33aa3152ec42d4995f4791a106ed09",
+     "count": 435
+    },
+    {
+     "descriptor": "India",
+     "id": "c4f78be1a8f14da0ab49ce1162348a5e",
+     "count": 32
+    },
+    {
+     "descriptor": "Korea, Republic of",
+     "id": "7a5a2aadf9d34086a2bfbfd408bc28da",
+     "count": 1
+    }
+   ]
+  },
+  {
+   "facetParameter": "hiringCompany",
+   "descriptor": "Company",
+   "values": [
+    {
+     "descriptor": "Samsung Austin Semiconductor, LLC.",
+     "id": "189767dd6c9201aedeefa811a729d283",
+     "count": 286
+    },
+    {
+     "descriptor": "Samsung Electronics America, Inc.",
+     "id": "189767dd6c9201b6d4407011a7296a83",
+     "count": 126
+    },
+    {
+     "descriptor": "SAMSUNG SEMICONDUCTOR EUROPE GMBH",
+     "id": "189767dd6c9201d5105dc711a7290a84",
+     "count": 4
+    }
+   ]
+  },
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "R&D (JFG)",
+     "id": "189767dd6c9201b4198fe1a6db2997c7",
+     "count": 171
+    },
+    {
+     "descriptor": "EHS (JFG)",
+     "id": "189767dd6c920162dfa8c4a6db2985c7",
+     "count": 78
+    },
+    {
+     "descriptor": "Marketing (JFG)",
+     "id": "189767dd6c9201a24f64d1a6db298dc7",
+     "count": 69
+    }
+   ]
+  },
+  {
+   "facetParameter": "timeType",
+   "descriptor": "Time Type",
+   "values": [
+    {
+     "descriptor": "Full time",
+     "id": "02858ad19657019e8b031af2d6264900",
+     "count": 526
+    },
+    {
+     "descriptor": "Part time",
+     "id": "02858ad1965701c3b2f019f2d6264800",
+     "count": 2
+    }
+   ]
+  }
+ ],
+ "userAuthenticated": false
+}
