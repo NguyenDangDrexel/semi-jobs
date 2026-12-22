@@ -67,6 +67,27 @@ and design decisions: README.md.
   FIFO (`queue: max`) and check out the branch tip.
   Checked by tests/test_workflow.py.
 
+## Tracker (apptracker/, built on branch `tracker`; spec ../TRACKER_SPEC.md)
+- Personal data never enters the repo: application folders live in the data
+  folder (settings `data_folder`, default `<Documents>/JobApplications`);
+  settings.json and index.sqlite3 live in platformdirs user_data_dir
+  ("apptracker"), overridable with `APPTRACKER_HOME`. Never write site/data/ or state/.
+- `apptracker/storage.py` — `Store(data_folder)`: one folder per application
+  with application.json (source of truth), job_description.md/.html, copied
+  files (`cv - <orig>`), trash/, backups/. Atomic writes; uploads 20 MB +
+  extension allow-list + magic bytes; `resolve_file` only inside the folder;
+  `check_data_folder` refuses any folder inside a git checkout.
+- `apptracker/index.py` — `Index(db_path, cv_text_fn=...)`: FTS5 (LIKE
+  fallback); `sync(store)` on startup, `index_one` after edits, `rebuild`.
+- `apptracker/settings.py` — `load/save/validate`, `default_data_folder()`,
+  `main_checkout_root()` (jobs.json is read from the main checkout).
+- `apptracker/attention.py` — pure: needs_attention, posting_closed,
+  repost_candidates, plan_marks_import (marks file format in its docstring),
+  csv_rows, ics_text.
+- `apptracker/cvtext.py` — CV text + JD/CV keyword match (T2).
+- Tests: tests/test_tracker_*.py (tmp_path only, generated sample files);
+  test_tracker_privacy.py fails if tracker data is ever tracked by git.
+
 ## Adding a company
 1. Add an entry to config/companies.yaml (workday: host/tenant/site[/facets];
    greenhouse/lever/ashby: slug, lever `region: eu`; auto: slugs; manual:

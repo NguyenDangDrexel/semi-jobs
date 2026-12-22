@@ -518,3 +518,27 @@ Decisions made while building, that change what you see:
 - Tab counts follow the active filters (the header shows the overall totals).
 - Rows render 100 at a time ("Show more"); the search is debounced.
 - All data is inserted as text, never as HTML.
+
+**Tracker (branch `tracker`, TRACKER_SPEC.md)**
+- **Data folder default** is `<Documents>/JobApplications`, where Documents
+  is the OS's own Documents folder (on this laptop it is inside OneDrive, so
+  `report.html` will sync to the phone). No personal path is written in the repo.
+- **A data folder inside any git checkout is refused** (this repo, its
+  worktree, or any folder with a `.git` in it or above it), not only this repo.
+- **Folder names** are fixed at creation (`<date saved/applied>_<company>_<title>_<id4>`,
+  ≤ 60 characters, letters with accents kept, emoji and Windows-forbidden
+  characters dropped). Changing the status later does not rename the folder.
+- **Posting closed** is only claimed when the job is in `closed.json` or
+  missing from a *non-empty* `jobs.json`; a failed or empty job list never
+  marks records closed.
+- **Snooze** (today + 7 days) hides follow-up, stale and "saved posting
+  closed" items; upcoming interviews are never hidden.
+- **Repost hint** compares titles word by word, ignoring order, case,
+  punctuation, accents and req-id-like tokens (`JR108640`, `R12345`,
+  `2026-10432`). "Process Engineer - Photo" vs "... - Etch" is not a match.
+- **Marks file** (public site "Export my marks" → tracker "Import marks"):
+  `{"version": 1, "marks": {"<job_id>": {"saved": bool, "applied": bool}}}`;
+  a `YYYY-MM-DD` string counts as true and becomes the record's date. Import
+  never changes existing records and lists unknown job IDs.
+- **CSV export** prefixes cells starting with `= + - @` with `'` so a
+  spreadsheet does not run them as formulas.
