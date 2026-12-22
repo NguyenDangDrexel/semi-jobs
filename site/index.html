@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>semi-jobs: US semiconductor openings</title>
+<meta name="description" content="Daily list of US semiconductor job openings (full-time and intern) in process / device / MEMS and thermal / CFD / packaging, taken from the companies' own career sites.">
+<link rel="stylesheet" href="style.css">
+<link rel="alternate" type="application/rss+xml" title="semi-jobs: new openings" href="data/feed.xml">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#results-heading">Skip to results</a>
+
+<header class="site-header">
+  <div class="wrap">
+    <div class="header-top">
+      <h1>semi-jobs</h1>
+      <nav class="header-links" aria-label="Page">
+        <a href="#sources">Sources &amp; status</a>
+        <a href="data/feed.xml">RSS</a>
+      </nav>
+    </div>
+    <p class="tagline">US semiconductor openings, full-time and intern, in two role groups:
+      <span class="tag tag-a">A</span> Process / Device / MEMS and
+      <span class="tag tag-b">B</span> Thermal / CFD / Packaging.</p>
+    <p class="updated" id="updated">Loading data…</p>
+    <ul class="totals" id="totals" aria-label="Totals"></ul>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <div id="message" class="message" role="alert" hidden></div>
+  <noscript><p class="message">This page needs JavaScript to list the jobs. The raw data is in <a href="data/jobs.json">data/jobs.json</a>.</p></noscript>
+
+  <div class="tabs" role="tablist" aria-label="Job type">
+    <button type="button" class="tab" role="tab" id="tab-fulltime" data-tab="fulltime" aria-controls="results-panel" aria-selected="true">Full-time <span class="count" id="count-fulltime"></span></button>
+    <button type="button" class="tab" role="tab" id="tab-intern" data-tab="intern" aria-controls="results-panel" aria-selected="false" tabindex="-1">Intern <span class="count" id="count-intern"></span></button>
+    <button type="button" class="tab" role="tab" id="tab-all" data-tab="all" aria-controls="results-panel" aria-selected="false" tabindex="-1">All <span class="count" id="count-all"></span></button>
+  </div>
+
+  <section id="results-panel" class="panel" role="tabpanel" aria-labelledby="tab-fulltime">
+    <form id="filters" class="filters" role="search" aria-label="Filter jobs">
+      <div class="filter-row filter-row-main">
+        <div class="field field-search">
+          <label for="f-q">Search</label>
+          <input type="search" id="f-q" name="q" placeholder="Title, company or location" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="field">
+          <label for="f-sort">Sort by</label>
+          <select id="f-sort" name="sort">
+            <option value="posted">Posted (newest first)</option>
+            <option value="company">Company (A–Z)</option>
+            <option value="title">Title (A–Z)</option>
+          </select>
+        </div>
+      </div>
+
+      <details class="filters-more" id="filters-more" open>
+        <summary>Filters <span id="filters-active" class="muted"></span></summary>
+        <div class="filter-row">
+          <div class="field">
+            <span class="field-label" id="f-company-label">Company</span>
+            <details class="multi" id="f-company">
+              <summary aria-labelledby="f-company-label f-company-summary"><span id="f-company-summary">All companies</span></summary>
+              <div class="multi-panel">
+                <fieldset>
+                  <legend class="sr-only">Companies</legend>
+                  <div class="multi-options" id="f-company-options"></div>
+                </fieldset>
+                <div class="multi-actions">
+                  <button type="button" class="btn-small" id="f-company-clear">Clear</button>
+                  <button type="button" class="btn-small" id="f-company-done">Done</button>
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="field">
+            <label for="f-category">Company type</label>
+            <select id="f-category" name="category">
+              <option value="">All types</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-state">State</label>
+            <select id="f-state" name="state">
+              <option value="">All states</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="f-days">Posted within</label>
+            <select id="f-days" name="days">
+              <option value="">Any time</option>
+              <option value="7">7 days</option>
+              <option value="30">30 days</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="filter-row">
+          <fieldset class="checks" id="f-groups">
+            <legend>Role group</legend>
+            <label><input type="checkbox" name="group" value="A"> <span class="tag tag-a">A</span> Process / Device / MEMS</label>
+            <label><input type="checkbox" name="group" value="B"> <span class="tag tag-b">B</span> Thermal / CFD / Packaging</label>
+            <label><input type="checkbox" name="group" value="GE"> <span class="tag tag-ge">Gen. eng.</span> General engineering</label>
+          </fieldset>
+          <fieldset class="checks" id="f-toggles">
+            <legend>Show</legend>
+            <label><input type="checkbox" id="f-new"> New only <span class="muted">(posted in the last 7 days)</span></label>
+            <label><input type="checkbox" id="f-newgrad"> New grad only</label>
+            <label id="f-ge-wrap" hidden><input type="checkbox" id="f-ge" checked> General engineering internships</label>
+          </fieldset>
+          <fieldset class="checks" id="f-marks">
+            <legend>My marks <span class="muted">(this browser only)</span></legend>
+            <label><input type="checkbox" id="f-saved"> Saved only <span class="muted" id="f-saved-count"></span></label>
+            <label><input type="checkbox" id="f-hide-applied"> Hide applied <span class="muted" id="f-applied-count"></span></label>
+          </fieldset>
+        </div>
+        <div class="filter-actions">
+          <button type="button" id="f-reset" class="btn">Reset filters</button>
+          <button type="button" id="f-copy" class="btn">Copy link to this view</button>
+          <span id="f-copy-status" class="muted" role="status"></span>
+        </div>
+      </details>
+    </form>
+
+    <h2 id="results-heading" class="sr-only" tabindex="-1">Results</h2>
+    <p id="result-count" class="result-count" role="status" aria-live="polite">Loading jobs…</p>
+
+    <div class="table-wrap">
+      <table class="jobs" id="jobs-table">
+        <caption class="sr-only">Job openings</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="c-title" data-sort="title" aria-sort="none"><button type="button" class="sort-btn" data-sort="title">Title</button></th>
+            <th scope="col" class="c-company" data-sort="company" aria-sort="none"><button type="button" class="sort-btn" data-sort="company">Company</button></th>
+            <th scope="col" class="c-loc">Location</th>
+            <th scope="col" class="c-type">Type</th>
+            <th scope="col" class="c-tags">Tags</th>
+            <th scope="col" class="c-posted" data-sort="posted" aria-sort="descending"><button type="button" class="sort-btn" data-sort="posted">Posted</button></th>
+            <th scope="col" class="c-marks"><span class="sr-only">Saved and applied marks</span></th>
+          </tr>
+        </thead>
+        <tbody id="jobs-body"></tbody>
+      </table>
+    </div>
+    <div class="empty" id="empty" hidden>
+      <p>No jobs match these filters.</p>
+      <button type="button" class="btn" id="empty-reset">Reset filters</button>
+    </div>
+    <div class="more">
+      <button type="button" class="btn" id="more" hidden>Show more</button>
+      <a href="#main" class="back-top">Back to top</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer" id="sources">
+  <div class="wrap">
+    <h2>Sources &amp; status</h2>
+    <p id="status-summary">Loading source status…</p>
+    <div id="manual" hidden>
+      <h3>Check these companies directly</h3>
+      <p class="muted">Their career sites are not scraped yet, so their jobs are not listed above.</p>
+      <ul class="manual-links" id="manual-links"></ul>
+    </div>
+    <details id="status-details" open>
+      <summary>Per-company status</summary>
+      <div class="table-wrap">
+        <table class="status-table">
+          <caption class="sr-only">Status of each scraped company</caption>
+          <thead>
+            <tr>
+              <th scope="col">Status</th>
+              <th scope="col">Company</th>
+              <th scope="col">Source</th>
+              <th scope="col" class="num">Full-time</th>
+              <th scope="col" class="num">Intern</th>
+              <th scope="col" class="num">Other</th>
+              <th scope="col" class="num">New</th>
+              <th scope="col" class="num"><abbr title="US postings fetched / all postings the source reported">US / total</abbr></th>
+              <th scope="col">Last success</th>
+            </tr>
+          </thead>
+          <tbody id="status-body"></tbody>
+        </table>
+      </div>
+    </details>
+    <p class="note">Data comes straight from the companies' own career sites and the job platforms they run on.
+      It is refreshed once a day, so it may lag by up to a day; always check the posting before applying.
+      Saved and applied marks stay in this browser only.</p>
+    <p class="note"><a href="data/feed.xml">RSS feed of new jobs</a> · <a href="data/jobs.json">jobs.json</a> · <a href="data/closed.json">closed in the last 30 days (JSON)</a></p>
+  </div>
+</footer>
+</body>
+</html>
