@@ -1,0 +1,245 @@
+# Classification rules, read by scraper/classify.py (SCRAPER_SPEC.md section 7).
+#
+# Matching is on the job title, case-insensitive, with word boundaries:
+# `intern` does not match "International", `epi` not "epic", `gan` not
+# "organization". A space or hyphen inside a term matches any run of spaces
+# and hyphens, so `thin film` also matches "Thin-Film" and `co-op` matches
+# "Co Op". Terms are plain text (no regex). Quote a term that YAML would read
+# as something else (true/false/yes/no/on/off, or a bare number).
+#
+# Order of the rules (classify.classify_title):
+#   1. a title with an `exclude` term is dropped;
+#   2. a title with a `software_like` term is dropped unless it also has a
+#      group A/B term that is not in `software_like_weak_terms`;
+#   3. tags A / B from `role_groups`;
+#   4. type: Intern (title matches intern_patterns, or the platform's
+#      employment type does), Other (employment type matches
+#      other_type_patterns: part-time, contract, temporary), else Full-time;
+#   5. `New grad` tag when the title matches new_grad_patterns;
+#   6. an intern or new-grad posting with no A/B tag gets `General
+#      engineering` if it passes `general_engineering`; otherwise, and for any
+#      other posting with no A/B tag, it is dropped.
+
+role_groups:
+  A:
+    label: Process / Device / MEMS
+    include: [process engineer, process engineering, process development, process integration,
+      process technology, module engineer, unit process, equipment engineer, etch, litho,
+      lithography, photolithography, photo process, euv, cvd, pvd, ald, epi, epitaxy, epitaxial,
+      diffusion, implant, thin film, thin films, cmp, wet clean, metrology, yield, defect,
+      failure analysis, crystal growth, materials engineer, device engineer, device physics,
+      device characterization, device integration, tcad, compact model, compact modeling,
+      reliability, technology development, transistor, gan, sic, power device, mems,
+      microelectromechanical, microfabrication, microfluidic, microfluidics, resonator,
+      transducer, piezoelectric]
+  B:
+    label: Thermal / CFD / Packaging
+    include: [thermal, thermo-mechanical, thermomechanical, heat transfer, cooling, two-phase,
+      cold plate, cfd, computational fluid, fluid dynamics, fluids, multiphysics, packaging,
+      package, substrate, interposer, assembly, 2.5d, 3d ic, 3dic, heterogeneous integration,
+      hybrid bonding, bump, bumping, flip chip, wafer level packaging, fan-out, tsv, rdl,
+      warpage, solder, underfill, osat, co-packaged optics, chiplet]
+exclude: [technician, operator, sales, marketing, account manager, recruiter, finance,
+  accountant, legal, attorney, buyer, planner, supply chain, human resources, facilities,
+  site reliability, field service, customer support, technical writer, business process,
+  business management, business development, business operations]
+# Drop titles with these words unless the title also has a group A/B term
+# other than package / packaging / assembly:
+software_like: [software, firmware, data scientist, verification]
+# The A/B terms that do NOT rescue a software_like title (see above). Besides
+# the spec's package / packaging / assembly, words that software titles use in
+# another sense ("Software Engineer, Fleet Reliability", "Software Engineer
+# (Metrology Systems)") are listed, so such titles need a stronger A/B term.
+software_like_weak_terms: [package, packaging, assembly, reliability, metrology, yield, defect]
+intern_patterns: [intern, interns, internship, internships, co-op, coop, student]
+new_grad_patterns: [new college grad, new grad, college grad, ncg, university graduate,
+  recent graduate, early career, entry level, entry-level, graduate program,
+  development program, rotational]
+general_engineering:            # intern or new-grad postings with no A/B match
+  keep_if_title_has: [engineer, engineering, technical, r&d, research, scientist, internship]
+  drop_if_title_has: [software, firmware, data, information technology, finance, marketing,
+    sales, hr, legal, supply chain, business, accounting, communications,
+    design verification, physical design, asic, rtl]
+# Matched against the platform's employment type (Workday timeType, Lever
+# commitment, Ashby employmentType, ...), never the title. intern_patterns
+# are checked first (an "Intern" employment type makes the job an Intern).
+other_type_patterns: [part time, parttime, contract, contractor, contingent, temporary, temp,
+  seasonal, freelance, fixed term, per diem]
+
+# ----------------------------------------------------------------- location
+# US filter (spec 7.1). A structured field from the platform (Job.us_structured
+# / Job.country) wins; otherwise each location string is read like this:
+#   1. a US marker (us_markers, or the exact uppercase token US / USA, which
+#      also covers "US-" / "USA-" prefixes and "Remote - US")  -> US;
+#   2. a city in non_us_cities -> not US, unless a US state comes after it:
+#      a state that is not also a country code makes it US ("Vancouver, WA",
+#      "Waterloo, Iowa"); an ambiguous code is not US when it is the city's
+#      own country ("Toronto, CA", "Haifa, IL", see non_us_city_countries)
+#      and unknown otherwise ("Ottawa, IL"); a non-US region code
+#      after a comma or dash ("Toronto, ON")                    -> not US;
+#   3. a country/region name from non_us_countries / non_us_regions /
+#      non_us_code_tokens and a US
+#      state (code like "Boise, ID" or full name like "Texas") in the same
+#      string: whichever comes last wins ("Peru, IN" is US,
+#      "Toronto, Ontario, Canada" is not);
+#   4. only a non-US name -> not US; only a US state -> US;
+#   5. an unambiguous city from us_cities ("Chandler", "Boise")  -> US;
+#   6. nothing recognised ("Remote", "Multiple Locations") -> unknown: the job
+#      is kept and flagged location_uncertain.
+# A string is first split on ";", "|", " / " and " or " and every part is
+# judged on its own. With several parts or locations the job is US if any one
+# is US; not US only if every one is not US; otherwise unknown (kept,
+# flagged). A state name that contains a country name ("New Mexico") is not
+# read as that country. "D.C." is read as the code DC.
+location:
+  # Values of a structured country field that mean the United States
+  # (compared ignoring case, spaces and dots).
+  us_country_values: [US, USA, United States, United States of America, America]
+  us_markers: [united states, united states of america, usa, u.s., u.s.a., new england]
+  # Uppercase-only tokens (case-sensitive), so "us" inside text is not read.
+  us_code_tokens: [US, USA]
+  # Two-letter code -> name. Codes are matched uppercase after a comma, dash,
+  # slash or "(" ("Boise, ID", "US-CA-San Jose"); names case-insensitively.
+  us_states:
+    "AL": Alabama
+    "AK": Alaska
+    "AZ": Arizona
+    "AR": Arkansas
+    "CA": California
+    "CO": Colorado
+    "CT": Connecticut
+    "DE": Delaware
+    "DC": District of Columbia
+    "FL": Florida
+    "GA": Georgia
+    "HI": Hawaii
+    "ID": Idaho
+    "IL": Illinois
+    "IN": Indiana
+    "IA": Iowa
+    "KS": Kansas
+    "KY": Kentucky
+    "LA": Louisiana
+    "ME": Maine
+    "MD": Maryland
+    "MA": Massachusetts
+    "MI": Michigan
+    "MN": Minnesota
+    "MS": Mississippi
+    "MO": Missouri
+    "MT": Montana
+    "NE": Nebraska
+    "NV": Nevada
+    "NH": New Hampshire
+    "NJ": New Jersey
+    "NM": New Mexico
+    "NY": New York
+    "NC": North Carolina
+    "ND": North Dakota
+    "OH": Ohio
+    "OK": Oklahoma
+    "OR": Oregon
+    "PA": Pennsylvania
+    "PR": Puerto Rico
+    "RI": Rhode Island
+    "SC": South Carolina
+    "SD": South Dakota
+    "TN": Tennessee
+    "TX": Texas
+    "UT": Utah
+    "VT": Vermont
+    "VA": Virginia
+    "WA": Washington
+    "WV": West Virginia
+    "WI": Wisconsin
+    "WY": Wyoming
+  non_us_countries: [Japan, Taiwan, Singapore, Malaysia, India, China, Korea, South Korea,
+    Republic of Korea, Israel, Canada, Mexico, Costa Rica, Philippines, Vietnam, Viet Nam,
+    Germany, Deutschland, Netherlands, France, Ireland, Northern Ireland, UK, U.K.,
+    United Kingdom, Great Britain, England, Scotland, Wales, Italy, Spain, Portugal, Belgium,
+    Switzerland, Austria, Poland, Czech Republic, Czechia, Slovakia, Hungary, Romania,
+    Bulgaria, Serbia, Croatia, Slovenia, Greece, Sweden, Finland, Norway, Denmark, Iceland,
+    Estonia, Latvia, Lithuania, Luxembourg, Ukraine, Russia, Belarus, Turkey, Türkiye,
+    Thailand, Indonesia, Australia, New Zealand, Brazil, Argentina, Chile, Colombia, Peru,
+    Uruguay, Egypt, Morocco, Tunisia, South Africa, Nigeria, Kenya, United Arab Emirates, UAE,
+    Saudi Arabia, Qatar, Hong Kong, Macau, Pakistan, Bangladesh, Sri Lanka, Armenia,
+    Kazakhstan]
+  # Provinces / states of other countries, read like country names.
+  non_us_regions: [Ontario, Quebec, Québec, British Columbia, Alberta, Manitoba, Saskatchewan,
+    Nova Scotia, New Brunswick, Newfoundland, Karnataka, Telangana, Maharashtra, Tamil Nadu,
+    Uttar Pradesh, Gyeonggi, Bavaria, Bayern, Saxony, Sachsen, Jiangsu, Guangdong]
+  # Uppercase three-letter country codes (case-sensitive), read like country
+  # names ("Toronto, CAN"). AUS is left out (Austin's airport code).
+  non_us_code_tokens: [CAN, MEX, CRI, IND, CHN, JPN, TWN, KOR, SGP, MYS, PHL, VNM, THA, IDN, ISR,
+    DEU, NLD, FRA, IRL, GBR, ITA, ESP, PRT, BEL, CHE, AUT, POL, CZE, HUN, ROU, SWE, FIN, NOR,
+    DNK, BRA]
+  # US state codes that are also ISO country codes: after a non-US city they
+  # are read as the country ("Toronto, CA", "Bangalore, IN", "Haifa, IL").
+  ambiguous_state_codes: ["AL", "AR", "AZ", "CA", "CO", "DE", "GA", "ID", "IL", "IN", "KY", "LA",
+    "MA", "MD", "ME", "MN", "MO", "MS", "MT", "NC", "NE", "PA", "SC", "SD", "TN", "VA"]
+  # Canadian province codes, matched like state codes ("Toronto, ON").
+  non_us_region_codes: ["ON", "QC", "BC", "AB", "MB", "SK", "NS", "NB", "NL", "PE", "NT", "NU", "YT"]
+  # Cities that mean "not US" (see rule 2 above for US namesakes such as
+  # "Vancouver, WA"). Names shared with well-known US cities (Dublin,
+  # Cambridge, London, Paris) are left out on purpose.
+  non_us_cities: [Hsinchu, Zhubei, Tainan, Taichung, Taipei, Taoyuan, Kaohsiung, Bangalore, Bengaluru,
+    Hyderabad, Chennai, Pune, Noida, Gurgaon, Gurugram, New Delhi, Mumbai, Ahmedabad, Kolkata,
+    Shanghai,
+    Beijing, Shenzhen, Suzhou, Wuxi, Chengdu, Xi'an, Nanjing, Hefei, Wuhan, Dalian, Tianjin,
+    Seoul, Hwaseong, Pyeongtaek, Icheon, Cheongju, Giheung, Suwon, Tokyo, Yokohama, Osaka,
+    Kumamoto, Hiroshima, Kitakami, Yokkaichi, Penang, Kulim, Kuala Lumpur, Melaka, Malacca,
+    Ipoh, Johor Bahru, Haifa, Jerusalem, Tel Aviv, Herzliya, Petah Tikva, Yokneam,
+    Kiryat Gat, Migdal HaEmek, Ra'anana, Raanana, Netanya, Beer Sheva, Munich, München,
+    Dresden, Berlin, Regensburg, Neubiberg, Villach, Eindhoven, Veldhoven, Nijmegen, Leuven,
+    Grenoble, Crolles, Rousset, Agrate, Catania, Cork, Limerick, Edinburgh, Ho Chi Minh,
+    Hanoi, Cebu, Calamba, Batam, Bangkok, Jakarta, Toronto, Ottawa, Montreal, Montréal,
+    Vancouver, Waterloo, Kanata, Markham, Burnaby, Calgary, Edmonton, Mississauga]
+  # Country (ISO code that is also a US state code) of non-US cities. "City, XX"
+  # with XX one of ambiguous_state_codes is not US when XX is the city's own
+  # country ("Toronto, CA", "Haifa, IL"); otherwise it is unknown, kept and
+  # flagged ("Ottawa, IL", "Limerick, PA", "Berlin, MD"). Quote the codes.
+  non_us_city_countries:
+    "CA": [Toronto, Ottawa, Montreal, Montréal, Vancouver, Waterloo, Kanata, Markham, Burnaby,
+      Calgary, Edmonton, Mississauga]
+    "IN": [Bangalore, Bengaluru, Hyderabad, Chennai, Pune, Noida, Gurgaon, Gurugram, New Delhi,
+      Mumbai, Ahmedabad, Kolkata]
+    "IL": [Haifa, Jerusalem, Tel Aviv, Herzliya, Petah Tikva, Yokneam, Kiryat Gat,
+      Migdal HaEmek, Ra'anana, Raanana, Netanya, Beer Sheva]
+    "ID": [Jakarta, Batam]
+    "DE": [Munich, München, Dresden, Berlin, Regensburg, Neubiberg]
+  # City -> state. Used to fill the state of a job that is already US (by a
+  # structured field or another rule) and, for cities NOT in
+  # us_cities_ambiguous, to decide "US" for a location with nothing else
+  # recognised ("Austin (Oakhill, Office)"). Quote the codes.
+  us_cities:
+    Essex Junction: "VT"
+    Burlington: "VT"
+    Chandler: "AZ"
+    Phoenix: "AZ"
+    Tempe: "AZ"
+    Austin: "TX"
+    Taylor: "TX"
+    San Jose: "CA"
+    San Francisco: "CA"
+    San Diego: "CA"
+    Santa Clara: "CA"
+    Sunnyvale: "CA"
+    Milpitas: "CA"
+    Fremont: "CA"
+    Palo Alto: "CA"
+    Mountain View: "CA"
+    Boise: "ID"
+    Hillsboro: "OR"
+    Beaverton: "OR"
+    Portland: "OR"
+    Malta: "NY"
+    Durham: "NC"
+    Albuquerque: "NM"
+    Manassas: "VA"
+    Wilmington: "MA"
+    Allentown: "PA"
+    Lehi: "UT"
+  # Names also used outside the US (or by several US cities): they only fill
+  # the state of a job already known to be US, never decide "US".
+  us_cities_ambiguous: [San Jose, San Francisco, Santa Clara, Durham, Burlington, Malta, Portland,
+    Wilmington, Taylor, Phoenix, Hillsboro]
