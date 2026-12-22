@@ -21,7 +21,7 @@ import requests
 
 log = logging.getLogger(__name__)
 
-REPO_URL = os.environ.get("SEMI_JOBS_REPO_URL", "https://github.com/semi-jobs/semi-jobs")
+REPO_URL = os.environ.get("SEMI_JOBS_REPO_URL", "https://github.com/NguyenDangDrexel/semi-jobs")
 USER_AGENT = f"semi-jobs-tracker/1.0 (+{REPO_URL})"
 MIN_INTERVAL = 0.5        # seconds between requests to one host
 TIMEOUT = 30              # seconds
