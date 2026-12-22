@@ -7,6 +7,12 @@
  *
  * The pure helpers are exported when the file is loaded with Node's
  * require() (tests/test_site.py); in a browser init() runs on load.
+ *
+ * Tracker mode (TRACKER_SPEC 4): only when the local tracker server injected
+ * window.TRACKER = {token, apiBase}. Then this file hides the per-browser
+ * marks, loads tracker.js and lets it add a status column and filters
+ * through attachTracker(). Without window.TRACKER nothing of that happens:
+ * no extra script, no request beyond data/jobs.json and data/status.json.
  */
 "use strict";
 
@@ -17,8 +23,11 @@ const SemiJobs = (() => {
   const STALE_HOURS = 48;         // warn when the data is older than this
   const FILTERS_KEY = "semi-jobs:filters:v1";
   const MARKS_KEY = "semi-jobs:marks:v1";
+  const MARKS_VERSION = 1;        // format read by apptracker/attention.py parse_marks
   const JOBS_URL = "data/jobs.json";
   const STATUS_URL = "data/status.json";
+  const TRACKER_SCRIPT = "tracker.js";    // loaded only in tracker mode
+  const UNTRACKED = "none";               // tracker status filter: jobs without a record
   const DAY_MS = 86400000;
 
   const FULL_TIME = "Full-time";
@@ -64,7 +73,12 @@ const SemiJobs = (() => {
     tab: "fulltime", q: "", companies: [], category: "", groups: [], state: "",
     newOnly: false, newGrad: false, days: "", ge: true, sort: "posted",
     saved: false, hideApplied: false,
+    tStatus: "", tHideApplied: false, tTrackedOnly: false,
   });
+  // Personal filters, kept in localStorage only (never in shareable links):
+  // saved / hideApplied (public marks) and the tracker's tStatus /
+  // tHideApplied / tTrackedOnly (used only in tracker mode).
+  const PERSONAL_KEYS = ["saved", "hideApplied", "tStatus", "tHideApplied", "tTrackedOnly"];
   // Query-string keys. Saved-only / hide-applied are personal, so they live
   // in localStorage only and are not put in shareable links.
   const URL_KEYS = ["tab", "q", "company", "category", "group", "state", "new", "newgrad",
@@ -194,7 +208,10 @@ const SemiJobs = (() => {
     return true;
   }
 
-  /** fn(job) -> bool for every filter except the tab and the intern GE toggle. */
+  /** fn(job) -> bool for every filter except the tab and the intern GE toggle.
+   *  ctx: {today, marks} on the public site; in tracker mode {trackerMode: true,
+   *  track: {status(id) -> status | null, applied(id) -> bool}} instead of the
+   *  public marks (track is missing until tracker.js has loaded). */
   function makeMatcher(f, ctx) {
     const terms = str(f.q).toLowerCase().split(/\s+/).filter(Boolean);
     const companies = f.companies && f.companies.length ? new Set(f.companies) : null;
@@ -202,6 +219,10 @@ const SemiJobs = (() => {
     const maxAge = f.days ? Number(f.days) : null;
     const today = ctx && ctx.today !== undefined ? ctx.today : localDayNumber(new Date());
     const marks = (ctx && ctx.marks) || {saved: {}, applied: {}};
+    const trackerMode = Boolean(ctx && ctx.trackerMode);
+    const track = trackerMode && ctx.track ? ctx.track : null;
+    const useMarks = !trackerMode && (f.saved || f.hideApplied);
+    const useTrack = track && (f.tStatus || f.tHideApplied || f.tTrackedOnly);
     return (job) => {
       if (companies && !companies.has(job.company)) return false;
       if (f.category && job.category !== f.category) return false;
@@ -210,8 +231,16 @@ const SemiJobs = (() => {
       if (f.newGrad && !job.tags.includes(NEW_GRAD)) return false;
       if (tags && !tags.some((t) => job.tags.includes(t))) return false;
       if (maxAge !== null && (job._recent === null || today - job._recent > maxAge)) return false;
-      if (f.saved && !marks.saved[job.id]) return false;
-      if (f.hideApplied && marks.applied[job.id]) return false;
+      if (useMarks) {
+        if (f.saved && !marks.saved[job.id]) return false;
+        if (f.hideApplied && marks.applied[job.id]) return false;
+      }
+      if (useTrack) {
+        const st = track.status(job.id) || null;
+        if (f.tTrackedOnly && !st) return false;
+        if (f.tStatus && (f.tStatus === UNTRACKED ? st !== null : st !== f.tStatus)) return false;
+        if (f.tHideApplied && track.applied(job.id)) return false;
+      }
       for (const t of terms) if (!job._hay.includes(t)) return false;
       return true;
     };
@@ -279,6 +308,12 @@ const SemiJobs = (() => {
       sort: SORTS.includes(r.sort) ? r.sort : DEFAULTS.sort,
       saved: r.saved === true,
       hideApplied: r.hideApplied === true,
+      // Any status name; tracker.js resets it when it is not one of the
+      // tracker's statuses (the list comes from the server).
+      tStatus: typeof r.tStatus === "string" && r.tStatus.length <= 60
+        && !/[\u0000-\u001f]/.test(r.tStatus) ? r.tStatus : "",
+      tHideApplied: r.tHideApplied === true,
+      tTrackedOnly: r.tTrackedOnly === true,
     };
   }
 
@@ -313,7 +348,9 @@ const SemiJobs = (() => {
     });
   }
 
-  function activeFilterCount(f) {
+  /** Filters in use; the public marks filters count only on the public site,
+   *  the tracker ones only in tracker mode. */
+  function activeFilterCount(f, trackerMode) {
     let n = 0;
     if (f.q.trim()) n++;
     if (f.companies.length) n++;
@@ -324,9 +361,64 @@ const SemiJobs = (() => {
     if (f.newGrad) n++;
     if (f.days) n++;
     if (!f.ge && f.tab === "intern") n++;
-    if (f.saved) n++;
-    if (f.hideApplied) n++;
+    if (trackerMode) {
+      if (f.tStatus) n++;
+      if (f.tHideApplied) n++;
+      if (f.tTrackedOnly) n++;
+    } else {
+      if (f.saved) n++;
+      if (f.hideApplied) n++;
+    }
     return n;
+  }
+
+  // ------------------------------------------------------------ tracker mode + marks export
+
+  /** {token, apiBase} from the config the local tracker server injects, or
+   *  null (GitHub Pages, or anything that is not that exact shape). */
+  function trackerConfig(w) {
+    let t = null;
+    try {
+      t = w ? w.TRACKER : null;
+    } catch (e) {
+      return null;
+    }
+    if (!t || typeof t !== "object") return null;
+    const token = t.token;
+    const base = t.apiBase === undefined ? "/api" : t.apiBase;
+    if (typeof token !== "string" || token.length < 16 || token.length > 512) return null;
+    if (typeof base !== "string" || !/^\/[\w/-]*$/.test(base) || base.startsWith("//")) return null;
+    return Object.freeze({token, apiBase: base.replace(/\/+$/, "") || "/api"});
+  }
+
+  function realDay(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return false;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+  }
+
+  /** A stored mark -> false, true, or the "YYYY-MM-DD" it was set on. */
+  function markValue(v) {
+    if (!v) return false;
+    return typeof v === "string" && realDay(v) ? v : true;
+  }
+
+  /** The "Export my marks" file: {version, exported_at, marks: {job_id:
+   *  {saved, applied}}}, the format apptracker/attention.py parse_marks reads. */
+  function marksExport(m, now) {
+    const saved = (m && m.saved) || {};
+    const applied = (m && m.applied) || {};
+    const ids = Array.from(new Set(Object.keys(saved).concat(Object.keys(applied)))).sort();
+    const out = {};
+    for (const id of ids) {
+      if (!id.trim() || id.length > 300) continue;
+      const entry = {saved: markValue(saved[id]), applied: markValue(applied[id])};
+      if (entry.saved || entry.applied) out[id] = entry;
+    }
+    const when = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+    return {version: MARKS_VERSION, exported_at: when.toISOString().replace(/\.\d{3}Z$/, "Z"),
+            marks: out};
   }
 
   // ------------------------------------------------------------ display helpers
@@ -392,6 +484,9 @@ const SemiJobs = (() => {
   let today = 0;
   let searchTimer = 0;
   let dataReady = false;
+  let tracker = null;             // trackerConfig() result; null on the public site
+  let ext = null;                 // what tracker.js registered with attachTracker()
+  let jobIndex = null;            // id -> job, built on first jobById()
 
   const $ = (id) => document.getElementById(id);
 
@@ -421,6 +516,8 @@ const SemiJobs = (() => {
       body: $("jobs-body"), empty: $("empty"), emptyReset: $("empty-reset"), more: $("more"),
       statusSummary: $("status-summary"), manual: $("manual"), manualLinks: $("manual-links"),
       statusBody: $("status-body"),
+      marksFieldset: $("f-marks"), marksNote: $("marks-note"), exportMarks: $("export-marks"),
+      exportStatus: $("export-marks-status"),
     };
     for (const t of TAB_IDS) {
       u.tabs[t] = $("tab-" + t);
@@ -464,8 +561,9 @@ const SemiJobs = (() => {
     if (hasUrlFilters(params)) {
       const f = paramsToFilters(params);
       if (stored && typeof stored === "object") {
-        f.saved = stored.saved === true;
-        f.hideApplied = stored.hideApplied === true;
+        const personal = {};
+        for (const k of PERSONAL_KEYS) personal[k] = stored[k];
+        return cleanFilters(Object.assign({}, f, personal));
       }
       return f;
     }
@@ -520,13 +618,14 @@ const SemiJobs = (() => {
       ui.tabs[t].tabIndex = on ? 0 : -1;
     }
     ui.panel.setAttribute("aria-labelledby", "tab-" + filters.tab);
-    for (const th of document.querySelectorAll("th[data-sort]")) {
+    for (const th of ui.table.querySelectorAll("th[data-sort]")) {
       const key = th.getAttribute("data-sort");
       th.setAttribute("aria-sort", key !== filters.sort ? "none"
         : key === "posted" ? "descending" : "ascending");
     }
-    const n = activeFilterCount(filters);
+    const n = activeFilterCount(filters, Boolean(tracker));
     ui.filtersActive.textContent = n ? "(" + n + " active)" : "";
+    if (ext && typeof ext.syncFilters === "function") ext.syncFilters(filters);
   }
 
   function renderMarkCounts() {
@@ -641,20 +740,54 @@ const SemiJobs = (() => {
         setTab(next, true);
       }
     });
-    for (const btn of document.querySelectorAll("button.sort-btn")) {
+    for (const btn of ui.table.querySelectorAll("button.sort-btn")) {
       btn.addEventListener("click", () => update({sort: btn.getAttribute("data-sort")}));
     }
     ui.body.addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-mark]");
-      if (btn) toggleMark(btn);
+      if (btn && !tracker) toggleMark(btn);
     });
     window.addEventListener("storage", (e) => {
-      if (e.key === MARKS_KEY) {
+      if (e.key === MARKS_KEY && !tracker) {
         marks = loadMarks();
         renderMarkCounts();
         for (const tr of ui.body.rows) paintMarks(tr);
       }
     });
+    if (ui.exportMarks) ui.exportMarks.addEventListener("click", exportMarks);
+  }
+
+  /** Downloads the marks as a JSON file built in the page (a Blob URL):
+   *  no network request, nothing leaves the browser. */
+  function exportMarks() {
+    const data = marksExport(loadMarks(), new Date());
+    const n = Object.keys(data.marks).length;
+    const say = (text) => {
+      if (!ui.exportStatus) return;
+      ui.exportStatus.textContent = text;
+      setTimeout(() => { if (ui.exportStatus.textContent === text) ui.exportStatus.textContent = ""; },
+                 8000);
+    };
+    if (!n) {
+      say("No saved or applied marks in this browser yet.");
+      return;
+    }
+    try {
+      const blob = new Blob([JSON.stringify(data, null, 1) + "\n"], {type: "application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = el("a");
+      a.href = url;
+      a.download = "semi-jobs-marks-" + isoOfDay(localDayNumber(new Date())) + ".json";
+      a.hidden = true;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      say("Saved " + fmt(n) + (n === 1 ? " mark" : " marks")
+        + " to a file. Import it in the tracker's Settings.");
+    } catch (e) {
+      say("Could not create the file in this browser.");
+    }
   }
 
   // ------------------------------------------------------------ marks
@@ -713,8 +846,8 @@ const SemiJobs = (() => {
   function renderRow(job) {
     const tr = el("tr", "job");
     tr.setAttribute("data-id", job.id);
-    if (marks.saved[job.id]) tr.classList.add("is-saved");
-    if (marks.applied[job.id]) tr.classList.add("is-applied");
+    if (!tracker && marks.saved[job.id]) tr.classList.add("is-saved");
+    if (!tracker && marks.applied[job.id]) tr.classList.add("is-applied");
 
     const title = el("td", "c-title");
     const url = safeUrl(job.url);
@@ -766,8 +899,19 @@ const SemiJobs = (() => {
     tr.appendChild(posted);
 
     const marksCell = el("td", "c-marks");
-    marksCell.appendChild(markButton("saved", job));
-    marksCell.appendChild(markButton("applied", job));
+    if (!tracker) {
+      marksCell.appendChild(markButton("saved", job));
+      marksCell.appendChild(markButton("applied", job));
+    } else if (ext) {
+      // Tracker mode: the tracker's status control instead of the public marks.
+      try {
+        marksCell.appendChild(ext.cell(job));
+        const cls = ext.rowClass ? ext.rowClass(job) : "";
+        if (cls) tr.classList.add(cls);
+      } catch (e) {
+        marksCell.appendChild(el("span", "muted", "?"));
+      }
+    }
     tr.appendChild(marksCell);
     return tr;
   }
@@ -799,7 +943,8 @@ const SemiJobs = (() => {
   function refresh() {
     if (!dataReady) return;
     if (!sortedCache[filters.sort]) sortedCache[filters.sort] = sortJobs(jobs, filters.sort);
-    const res = filterJobs(sortedCache[filters.sort], filters, {today, marks});
+    const res = filterJobs(sortedCache[filters.sort], filters,
+                           {today, marks, trackerMode: Boolean(tracker), track: ext});
     view = res.list;
     for (const t of TAB_IDS) ui.tabCounts[t].textContent = "(" + fmt(res.counts[t]) + ")";
     shown = 0;
@@ -1042,6 +1187,7 @@ const SemiJobs = (() => {
     }
     jobs = prepareJobs(data.jobs, dayNumber(data.generated_at));
     sortedCache = {};
+    jobIndex = null;
     renderHeader(data);
     buildOptions();
     dataReady = true;
@@ -1072,14 +1218,55 @@ const SemiJobs = (() => {
     if (details) details.hidden = true;
   }
 
+  // ------------------------------------------------------------ tracker mode
+
+  /** Hides the per-browser marks and loads tracker.js (same origin, allowed
+   *  by the local server's CSP). Only called when window.TRACKER is valid. */
+  function enterTrackerMode() {
+    document.body.classList.add("tracker-mode");
+    if (ui.marksFieldset) ui.marksFieldset.hidden = true;
+    if (ui.marksNote) ui.marksNote.hidden = true;
+    const head = ui.table.querySelector("th.c-marks");
+    if (head) head.textContent = "Status";
+    const script = el("script");
+    script.src = TRACKER_SCRIPT;
+    script.addEventListener("error", () => {
+      showMessage("Could not load the tracker (" + TRACKER_SCRIPT + "). Reload the page;"
+        + " if that does not help, restart the tracker.");
+    });
+    document.head.appendChild(script);
+  }
+
+  /** Called by tracker.js once it has loaded. ext: {cell(job) -> Node,
+   *  rowClass(job) -> string, status(id), applied(id), syncFilters(f)}. */
+  function attachTracker(extension) {
+    if (!tracker || !extension || typeof extension.cell !== "function") return false;
+    ext = extension;
+    if (ui) {
+      syncControls(false);
+      refresh();
+    }
+    return true;
+  }
+
+  function jobById(id) {
+    if (!jobIndex) {
+      jobIndex = new Map();
+      for (const j of jobs) jobIndex.set(j.id, j);
+    }
+    return jobIndex.get(id) || null;
+  }
+
   function init() {
     ui = collectUi();
     if (!ui) return;
+    tracker = trackerConfig(typeof window === "undefined" ? null : window);
     today = localDayNumber(new Date());
     marks = loadMarks();
     filters = initialFilters();
     const narrow = window.matchMedia && window.matchMedia("(max-width: 640px)").matches;
-    if (narrow && activeFilterCount(filters) === 0) ui.filtersMore.open = false;
+    if (narrow && activeFilterCount(filters, Boolean(tracker)) === 0) ui.filtersMore.open = false;
+    if (tracker) enterTrackerMode();
     bind();
     syncControls(true);
     renderMarkCounts();
@@ -1097,6 +1284,14 @@ const SemiJobs = (() => {
     init, dayNumber, localDayNumber, parseLabel, prepareJobs, sortJobs, inTab, filterJobs,
     computeCounts, cleanFilters, filtersToParams, paramsToFilters, hasUrlFilters,
     activeFilterCount, safeUrl, postedInfo, sourceText, DEFAULTS, PAGE_SIZE,
+    trackerConfig, marksExport, markValue, UNTRACKED,
+    // used by tracker.js (tracker mode only)
+    attachTracker, jobById,
+    isTrackerMode: () => Boolean(tracker),
+    getFilters: () => Object.assign({}, filters),
+    updateFilters: (patch) => { if (ui) update(patch); },
+    rerender: () => refresh(),
+    showMessage: (text) => { if (ui) showMessage(text); },
   };
 })();
 

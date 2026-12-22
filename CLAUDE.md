@@ -46,6 +46,16 @@ and design decisions: README.md.
 - `scraper/__main__.py` — CLI; full run always exits 0 unless it crashes.
 - `site/` — index.html, app.js, style.css; vanilla JS, no build step.
   app.js exports its pure helpers for tests/test_site.py (run with Node).
+  Footer "Export my marks" (`marksExport`) downloads the localStorage marks
+  as the JSON `attention.parse_marks` reads; no request. Tracker mode only
+  when `window.TRACKER` is valid (`trackerConfig`): app.js then hides the
+  public marks and appends `site/tracker.js`, which calls
+  `SemiJobs.attachTracker(ext)` (status column, tracker filters kept in the
+  personal filters, never in links). tracker.js: one `api()` wrapper (token
+  on every call), views Jobs / My applications / detail (hash
+  `#tracker/...`; T5 adds views with `addView`), dialogs, a DOM-only
+  Markdown renderer (no innerHTML; http(s)/mailto links only, no images).
+  Pure helpers exported for tests/test_tracker_site.py (Node + a fake DOM).
 - `scripts/daily_update.ps1` — THE daily scrape, on the owner's laptop (Windows
   Scheduled Task "semi-jobs daily update", 07:00 local, StartWhenAvailable,
   only when logged on). Publishes only data commits: refuses (exit 1) when not
