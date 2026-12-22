@@ -521,10 +521,19 @@ Decisions made while building, that change what you see:
 
 **Tracker (branch `tracker`, TRACKER_SPEC.md)**
 - **Data folder default** is `<Documents>/JobApplications`, where Documents
-  is the OS's own Documents folder (on this laptop it is inside OneDrive, so
-  `report.html` will sync to the phone). No personal path is written in the repo.
-- **A data folder inside any git checkout is refused** (this repo, its
-  worktree, or any folder with a `.git` in it or above it), not only this repo.
+  is the OS's own Documents folder (if that folder is synced, e.g. by
+  OneDrive, `report.html` syncs to the phone too). No personal path is
+  written in the repo.
+- **Refused data folders:** any folder inside a git checkout (this repo, its
+  worktree, or any folder with a `.git` in it or above it), any folder that
+  *contains* the repo (its parent: backups would zip the code and `.venv`),
+  and paths longer than 131 characters. Windows limits full paths to 260
+  characters unless long paths are enabled, and the tracker needs up to 128
+  characters inside the folder (`trash\<folder>\<file>`); file names are
+  shortened to fit the room left.
+- **Delete and remove-file are one rename**, never copy + delete. If Word,
+  Acrobat or OneDrive holds a file open, nothing changes and the tracker says
+  to close the file and try again.
 - **Folder names** are fixed at creation (`<date saved/applied>_<company>_<title>_<id4>`,
   ≤ 60 characters, letters with accents kept, emoji and Windows-forbidden
   characters dropped). Changing the status later does not rename the folder.

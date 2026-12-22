@@ -51,9 +51,13 @@ def fts5_available() -> bool:
 
 
 def query_tokens(q: str) -> list[str]:
-    """Words of a search query (letters/digits), case-folded, de-duplicated."""
+    """Words of a search query (letters/digits), lower-cased, de-duplicated.
+
+    lower(), not casefold(): casefold turns 'ß' into 'ss', which the FTS
+    tokenizer (and the LIKE fallback) would then no longer find.
+    """
     out: list[str] = []
-    for t in re.findall(r"\w+", str(q or "").casefold()):
+    for t in re.findall(r"\w+", str(q or "").lower()):
         if t not in out:
             out.append(t)
     return out[:_MAX_TOKENS]
@@ -144,7 +148,7 @@ class Index:
             raise
 
     def _init_schema(self, con: sqlite3.Connection) -> sqlite3.Connection:
-        con.create_function("cf", 1, lambda s: s.casefold() if isinstance(s, str) else s,
+        con.create_function("cf", 1, lambda s: s.lower() if isinstance(s, str) else s,
                             deterministic=True)
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
@@ -213,7 +217,7 @@ class Index:
         snap = rec.get("job_snapshot") or {}
         jd = ""
         try:
-            jd = (folder / JD_MD).read_text(encoding="utf-8", errors="replace")
+            jd = (folder / JD_MD).read_text(encoding="utf-8-sig", errors="replace")
         except OSError:
             pass
         values = {
@@ -357,7 +361,7 @@ class Index:
                 s = _py_snippet(text or "", tokens)
                 if s:
                     snippets.append({"field": f, "parts": _parts(s)})
-                    hits += sum(len(re.findall(re.escape(t), text.casefold())) for t in tokens)
+                    hits += sum(len(re.findall(re.escape(t), text.lower())) for t in tokens)
             scored.append((-hits, row[0], {"id": row[0], "fields": [s["field"] for s in snippets],
                                            "snippets": snippets}))
         scored.sort(key=lambda x: (x[0], x[1]))

@@ -386,3 +386,48 @@ def test_ics_escape_and_empty():
     assert at.ics_escape("a,b;c\\d\r\ne\x00") == "a\\,b\\;c\\\\d\\ne"
     text = at.ics_text([], now=datetime(2026, 12, 22, 15, 0, tzinfo=timezone.utc))
     assert "BEGIN:VEVENT" not in text and text.count("\r\n") == 6
+
+
+# ---------------------------------------------------------------- review fixes (T1)
+
+def test_marks_import_skips_job_ids_linked_to_a_repost(tmp_path):
+    store = Store(tmp_path / "data", clock=lambda: datetime(2026, 12, 20, 9, 0))
+    r = store.create_from_job(job("Micron:JR1"), status="Applied")
+    store.link_job(r["id"], job("Micron:JR2"))
+    jobs = jobs_index(job("Micron:JR2"))
+    closed = {"Micron:JR1": job("Micron:JR1", closed_on="2026-12-20")}
+    marks = {"version": 1, "marks": {"Micron:JR1": {"applied": "2026-12-10"},
+                                     "Micron:JR2": {"saved": True}}}
+    plan = at.plan_marks_import(marks, store.list_all(), jobs, closed)
+    assert plan["create"] == [] and plan["unknown"] == []
+    assert [(s["job_id"], s["app_id"]) for s in plan["skip"]] == [
+        ("Micron:JR1", r["id"]), ("Micron:JR2", r["id"])]
+    assert plan["skip"][0]["reason"] == "already tracked (Applied, linked to repost Micron:JR2)"
+
+
+def test_bom_in_jobs_and_marks_files(tmp_path):
+    p = tmp_path / "jobs.json"
+    p.write_text(json.dumps({"jobs": [job("a:1")]}), encoding="utf-8-sig")
+    assert list(at.read_jobs_file(p)) == ["a:1"]
+    raw = json.dumps({"version": 1, "marks": {"a:1": {"saved": True}}})
+    for data in (raw.encode("utf-8-sig"), "\ufeff" + raw):
+        assert at.parse_marks(data) == {"a:1": {"status": "Saved", "date": None}}
+
+
+@pytest.mark.parametrize("value,expected", [
+    (" =1+1", "' =1+1"),
+    ("\n=1+1", "'\n=1+1"),
+    ("\t1", "'\t1"),
+    ("\uff1d1+1", "'\uff1d1+1"),
+    ("\u3000@SUM(A1)", "'\u3000@SUM(A1)"),
+    ("-2", "'-2"),
+    ("plain text", "plain text"),
+    ("a=b", "a=b"),
+    ("", ""),
+])
+def test_csv_formula_guard(value, expected):
+    assert at._csv_safe(value) == expected
+
+
+def test_ics_drops_delete_char():
+    assert at.ics_escape("a\x7fb") == "ab"

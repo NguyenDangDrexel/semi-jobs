@@ -37,7 +37,7 @@ def mode(request):
 
 @pytest.fixture
 def store(tmp_path):
-    s = Store(tmp_path / "Tài liệu" / "JobApplications", clock=clock)
+    s = Store(tmp_path / "Docs ệ 文件" / "JobApplications", clock=clock)
     a = s.create_from_job({"id": "Micron:JR1", "company": "Micron",
                            "title": "Process Engineer - Photo"}, status="Applied")
     s.save_jd(a["id"], JD_MICRON)
@@ -266,3 +266,24 @@ def test_cv_text_with_cvtext_extractor(tmp_path, store, mode):
     idx = make_index(tmp_path, mode, cv_text_fn=lambda p: cvtext.extract_text(p)[0])
     idx.sync(store)
     assert [r["id"] for r in idx.search("ellipsometry", include_cv=True)] == [micron]
+
+
+def test_sharp_s_and_case(tmp_path, store, mode):
+    """Queries are lower-cased (not case-folded), so 'ß' still matches."""
+    amat = ids_for(store, "Applied Materials")[0]
+    store.update(amat, notes="Office in der Hauptstraße, MÜNCHEN")
+    idx = make_index(tmp_path, mode)
+    idx.sync(store)
+    for q in ("Hauptstraße", "HAUPTSTRAßE", "münchen", "MÜNCHEN"):
+        assert [r["id"] for r in idx.search(q)] == [amat], q
+    assert ix.query_tokens("Straße STRASSE") == ["straße", "strasse"]
+
+
+def test_bom_jd_is_indexed(tmp_path, store, mode):
+    micron = ids_for(store, "Micron")[0]
+    (store.folder_of(micron) / "job_description.md").write_text("Saved with BOM: quartz",
+                                                                encoding="utf-8-sig")
+    idx = make_index(tmp_path, mode)
+    idx.sync(store)
+    parts = idx.search("saved quartz")[0]["snippets"][0]["parts"]
+    assert "\ufeff" not in "".join(p["text"] for p in parts)

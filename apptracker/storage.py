@@ -28,7 +28,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import tempfile
 import threading
 import time
@@ -49,7 +48,7 @@ SOURCES = ("scraped", "manual")
 FILE_KINDS = ("cv", "cover_letter", "other")
 KIND_PREFIX = {"cv": "cv - ", "cover_letter": "cover letter - ", "other": "file - "}
 _NOT_APPLIED = ("Saved", "Withdrawn")     # statuses that do not imply an application
-SNAPSHOT_FIELDS =("company", "title", "location", "url", "posted", "category", "tags", "type")
+SNAPSHOT_FIELDS = ("company", "title", "location", "url", "posted", "category", "tags", "type")
 EDITABLE_FIELDS = ("contact", "follow_up", "notes", "date_applied", "snooze_until",
                    "posting_closed_on", "job_snapshot")
 
@@ -66,6 +65,19 @@ ALLOWED_EXTENSIONS = (".pdf", ".docx", ".doc", ".rtf", ".odt", ".txt", ".md")
 SNIFF_BYTES = 2048
 FOLDER_NAME_MAX = 60
 FILE_NAME_MAX = 100
+FILE_NAME_MAX_BYTES = 200           # UTF-8 bytes; macOS/APFS allows 255 per name
+TRASH_NAME_MAX = 80                 # trash/<folder name + time stamp>
+
+# Windows paths are limited to 260 characters (259 usable) unless long paths
+# are enabled machine-wide, which can't be assumed; the data folder may also
+# be opened on a Windows PC later through OneDrive. The longest path the
+# tracker creates is <root>\trash\<TRASH_NAME_MAX>\<file name>, so the data
+# folder's own path must leave room for that with a file name of at least
+# MIN_FILE_NAME characters. File names are shortened to the room left.
+WIN_MAX_PATH = 259
+MIN_FILE_NAME = 40
+_REL_DIR_MAX = max(len(APPLICATIONS) + FOLDER_NAME_MAX, len(TRASH) + TRASH_NAME_MAX) + 3
+MAX_DATA_FOLDER_LEN = WIN_MAX_PATH - _REL_DIR_MAX - MIN_FILE_NAME
 
 _WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
                  *(f"COM{i}" for i in range(10)), *(f"LPT{i}" for i in range(10)),
@@ -100,6 +112,14 @@ class DuplicateApplication(TrackerError):
 
 class UploadRejected(TrackerError):
     """File too big, wrong extension, or bytes that do not match the extension."""
+
+
+class FileInUse(TrackerError):
+    """A move was refused because another program holds a file open. Nothing changed."""
+
+    def __init__(self, message: str = "a file in this application is open in another "
+                                      "program; close it and try again"):
+        super().__init__(message)
 
 
 # ---------------------------------------------------------------- time helpers
@@ -178,12 +198,40 @@ def _is_within(path: Path, root: Path) -> bool:
         return False
 
 
+def main_checkout_root(repo_root: Path = REPO_ROOT) -> Path:
+    """The main checkout when running from a linked git worktree, else repo_root.
+
+    A worktree's .git is a file 'gitdir: <main>/.git/worktrees/<name>'.
+    Read only; never writes anything there.
+    """
+    git = repo_root / ".git"
+    try:
+        if git.is_file():
+            text = git.read_text(encoding="utf-8-sig", errors="replace").strip()
+            if text.startswith("gitdir:"):
+                gitdir = Path(text.split(":", 1)[1].strip())
+                if not gitdir.is_absolute():
+                    gitdir = (repo_root / gitdir).resolve()
+                if gitdir.parent.name == "worktrees" and gitdir.parents[1].name == ".git":
+                    main = gitdir.parents[2]
+                    if (main / "site").is_dir():
+                        return main
+    except OSError:
+        pass
+    return repo_root
+
+
 def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None) -> Path:
     """Return the resolved data folder, or raise DataFolderError.
 
-    Refused: relative paths, this repo (or its worktree), and any folder inside
-    a git checkout (a .git file or folder in it or any ancestor), so personal
-    data can never be committed by accident.
+    Refused, so personal data can never be committed or zipped up with code:
+    - relative paths;
+    - this repo, its main checkout (when run from a worktree), any folder
+      inside them, and any folder that contains them (e.g. their parent:
+      backups would zip the repo and its .venv);
+    - any folder inside a git checkout (a .git in it or any ancestor);
+    - a path longer than MAX_DATA_FOLDER_LEN characters (Windows 260-character
+      path limit; see WIN_MAX_PATH).
     """
     if path is None or not str(path).strip():
         raise DataFolderError("no data folder set")
@@ -192,8 +240,19 @@ def check_data_folder(path: str | os.PathLike, *, repo_root: Path | None = None)
         raise DataFolderError(f"data folder must be an absolute path: {p}")
     p = p.resolve()
     root = (repo_root or REPO_ROOT).resolve()
-    if _is_within(p, root):
-        raise DataFolderError(f"data folder may not be inside the repo ({root}): {p}")
+    for code_root in dict.fromkeys((root, main_checkout_root(root).resolve())):
+        if _is_within(p, code_root):
+            raise DataFolderError(f"data folder may not be inside the repo ({code_root}): {p}")
+        if _is_within(code_root, p):
+            raise DataFolderError(
+                f"data folder may not contain the repo ({code_root}); choose a folder "
+                f"outside it: {p}")
+    if len(str(p)) > MAX_DATA_FOLDER_LEN:
+        raise DataFolderError(
+            f"data folder path is {len(str(p))} characters; Windows limits a full path to "
+            f"{WIN_MAX_PATH + 1} characters and the tracker needs up to "
+            f"{WIN_MAX_PATH - MAX_DATA_FOLDER_LEN} characters inside the folder, so choose "
+            f"a folder whose path is at most {MAX_DATA_FOLDER_LEN} characters: {p}")
     marker = _git_marker(p)
     if marker is not None:
         raise DataFolderError(
@@ -249,10 +308,21 @@ def folder_name(day: date | str, company: Any, title: Any, short_id: str) -> str
     return _avoid_reserved(f"{d}_{comp}_{tit}_{sid}")
 
 
+def _fit(stem: str, ext: str, max_len: int, max_bytes: int = FILE_NAME_MAX_BYTES) -> str:
+    """Shorten stem so stem+ext fits max_len characters and max_bytes UTF-8 bytes."""
+    stem = stem[: max(1, max_len - len(ext))]
+    while len((stem + ext).encode("utf-8")) > max_bytes and len(stem) > 1:
+        stem = stem[:-1]
+    return stem.rstrip(" .") or "file"
+
+
 def safe_filename(name: Any, max_len: int = FILE_NAME_MAX) -> str:
-    """A Windows/macOS-safe single path component that keeps the extension."""
+    """A Windows/macOS-safe single path component that keeps the extension.
+
+    At most max_len characters and FILE_NAME_MAX_BYTES UTF-8 bytes.
+    """
     s = _clean_text(Path(str(name or "").replace("\\", "/")).name)
-    s = "".join("_" if (c in _WIN_FORBIDDEN or ord(c) < 32) else c for c in s)
+    s = "".join("_" if (c in _WIN_FORBIDDEN or ord(c) < 32 or ord(c) == 127) else c for c in s)
     s = re.sub(r"\s+", " ", s).strip(" .")
     if not s or set(s) <= {".", "_"}:
         s = "file"
@@ -260,8 +330,7 @@ def safe_filename(name: Any, max_len: int = FILE_NAME_MAX) -> str:
     if not dot or not stem:
         stem, ext = s, ""
     ext = ("." + ext[:10]) if ext else ""
-    stem = stem[: max(1, max_len - len(ext))].rstrip(" .") or "file"
-    return _avoid_reserved(stem + ext)
+    return _avoid_reserved(_fit(stem, ext, max_len) + ext)
 
 
 def extension_of(name: str) -> str:
@@ -274,7 +343,8 @@ def sniff_ok(ext: str, head: bytes) -> bool:
     """Do the first bytes match the claimed extension?"""
     ext = ext.lower()
     if ext == ".pdf":
-        return b"%PDF-" in head[:1024]
+        return head.lstrip(b" \t\r\n\f").removeprefix(b"\xef\xbb\xbf") \
+            .lstrip(b" \t\r\n\f").startswith(b"%PDF-")
     if ext in (".docx", ".odt"):
         return head.startswith(_ZIP_MAGIC)
     if ext == ".doc":
@@ -324,6 +394,25 @@ def _replace_with_retry(src: str, dst: Path) -> None:
         except PermissionError:
             if attempt == 4:
                 raise
+            time.sleep(0.1 * (2 ** attempt))
+
+
+def move_no_copy(src: Path, dst: Path, attempts: int = 5) -> None:
+    """Rename src to dst (same volume), all or nothing.
+
+    Never falls back to copy + delete (shutil.move does, and a file held open
+    by Word/Acrobat/OneDrive then stops it half-way, leaving a folder without
+    its application.json). Retries briefly; raises FileInUse if still locked.
+    """
+    if dst.exists():
+        raise FileExistsError(dst)
+    for attempt in range(attempts):
+        try:
+            os.rename(src, dst)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise FileInUse() from None
             time.sleep(0.1 * (2 ** attempt))
 
 
@@ -422,8 +511,15 @@ def normalize_record(rec: dict) -> dict:
     return out
 
 
+def is_web_url(value: Any) -> bool:
+    return isinstance(value, str) and bool(re.match(r"^https?://[^\s]+$", value.strip(), re.I))
+
+
 def snapshot_of(job: dict) -> dict:
-    """The job fields kept with the record so it survives the posting closing."""
+    """The job fields kept with the record so it survives the posting closing.
+
+    A url that is not http(s) (e.g. javascript:) is dropped.
+    """
     snap = {}
     for k in SNAPSHOT_FIELDS:
         v = job.get(k)
@@ -431,6 +527,8 @@ def snapshot_of(job: dict) -> dict:
             v = [str(t) for t in v] if isinstance(v, list) else []
         elif v is not None:
             v = str(v)
+        if k == "url" and v is not None:
+            v = v.strip() if is_web_url(v) else None
         snap[k] = v
     return snap
 
@@ -464,6 +562,8 @@ class Store:
                  statuses: Iterable[str] = STATUSES,
                  repo_root: Path | None = None):
         self.root = check_data_folder(data_folder, repo_root=repo_root)
+        # Longest file name that keeps every path under WIN_MAX_PATH (>= MIN_FILE_NAME).
+        self.file_name_max = min(FILE_NAME_MAX, WIN_MAX_PATH - len(str(self.root)) - _REL_DIR_MAX)
         self.clock = clock
         self.statuses = tuple(statuses)
         self.applications_dir = self.root / APPLICATIONS
@@ -477,7 +577,8 @@ class Store:
     # ------------------------------------------------------------ lookup
 
     def _read_record(self, folder: Path) -> dict:
-        with open(folder / RECORD_FILE, encoding="utf-8") as f:
+        # utf-8-sig: a hand edit (e.g. PowerShell 5 Set-Content) may add a BOM.
+        with open(folder / RECORD_FILE, encoding="utf-8-sig") as f:
             return normalize_record(json.load(f))
 
     def scan(self) -> tuple[list[tuple[Path, dict]], list[tuple[Path, str]]]:
@@ -513,9 +614,10 @@ class Store:
         folder = self._folders.get(app_id)
         if folder is not None:
             try:
-                with open(folder / RECORD_FILE, encoding="utf-8") as f:
-                    if json.load(f).get("id") == app_id:
-                        return folder
+                with open(folder / RECORD_FILE, encoding="utf-8-sig") as f:
+                    data = json.load(f)
+                if isinstance(data, dict) and data.get("id") == app_id:
+                    return folder
             except (OSError, ValueError):
                 pass
         self.scan()
@@ -556,7 +658,8 @@ class Store:
             folder = self.applications_dir / name
             n = 2
             while folder.exists():
-                folder = self.applications_dir / f"{name[:FOLDER_NAME_MAX - 3]}-{n}"
+                suffix = f"-{n}"
+                folder = self.applications_dir / (name[:FOLDER_NAME_MAX - len(suffix)] + suffix)
                 n += 1
             folder.mkdir(parents=True)
             atomic_write_json(folder / RECORD_FILE, rec)
@@ -586,7 +689,7 @@ class Store:
         if not company or not title:
             raise ValueError("company and title are required")
         url = str(url or "").strip()
-        if url and not re.match(r"^https?://", url, re.I):
+        if url and not is_web_url(url):
             raise ValueError("link must start with http:// or https://")
         snap = snapshot_of({"company": company, "title": title, "url": url or None,
                             "location": str(location or "").strip() or None})
@@ -628,6 +731,11 @@ class Store:
             elif k == "job_snapshot":
                 if not isinstance(v, dict):
                     raise ValueError("job_snapshot must be an object")
+                url = v.get("url")
+                if url not in (None, "") and not is_web_url(url):
+                    raise ValueError("link must start with http:// or https://")
+                if url == "":
+                    v = {**v, "url": None}
                 clean[k] = {kk: vv for kk, vv in snapshot_of({**v}).items() if kk in v}
 
         def apply(rec: dict, _folder: Path) -> None:
@@ -715,7 +823,7 @@ class Store:
     def read_jd(self, app_id: str) -> str | None:
         folder = self.folder_of(app_id)
         try:
-            return (folder / JD_MD).read_text(encoding="utf-8", errors="replace")
+            return (folder / JD_MD).read_text(encoding="utf-8-sig", errors="replace")
         except FileNotFoundError:
             return None
 
@@ -749,10 +857,12 @@ class Store:
         if not original_name:
             raise ValueError("original file name is required")
         validate_upload(original_name, head, size)
-        clean = safe_filename(original_name, FILE_NAME_MAX - len(KIND_PREFIX[kind]))
+        prefix = KIND_PREFIX[kind]
+        clean = safe_filename(original_name, self.file_name_max - len(prefix))
+        stem, ext = os.path.splitext(prefix + clean)
         with self._lock:
             folder = self.folder_of(app_id)
-            target = self._unique(folder, KIND_PREFIX[kind] + clean)
+            target = self._unique_in(folder, stem, ext)
             with opener() as stream_in:
                 _size, sha = _copy_limited(stream_in, target, MAX_UPLOAD_BYTES)
             entry = {"kind": kind, "file": target.name,
@@ -765,27 +875,51 @@ class Store:
                 raise
         return entry
 
-    @staticmethod
-    def _unique(folder: Path, name: str) -> Path:
-        stem, ext = os.path.splitext(name)
-        target, n = folder / name, 2
-        taken = {p.name.casefold() for p in folder.iterdir()}
-        while target.name.casefold() in taken or target.name.casefold() in RESERVED_FILES:
-            target = folder / f"{stem} ({n}){ext}"
+    def _unique_in(self, folder: Path, stem: str, ext: str) -> Path:
+        """folder/<stem><ext>, or '<stem> (n)<ext>' if taken; within file_name_max."""
+        taken = {p.name.casefold() for p in folder.iterdir()} if folder.is_dir() else set()
+        n = 1
+        while True:
+            tail = (f" ({n})" if n > 1 else "") + ext
+            name = _fit(stem, tail, self.file_name_max) + tail
+            if name.casefold() not in taken and name.casefold() not in RESERVED_FILES:
+                return folder / name
             n += 1
-        return target
 
     def remove_file(self, app_id: str, name: str) -> dict:
-        """Move one attached file to trash/ and drop it from the record."""
+        """Move one attached file to trash/<folder> - files/ and drop it from the record.
+
+        Raises FileInUse (and changes nothing) if the file is open elsewhere.
+        """
         path = self.resolve_file(app_id, name)
         if path.name.casefold() in RESERVED_FILES:
             raise ValueError("use the JD actions for the job description")
-
-        def apply(rec: dict, folder: Path) -> None:
+        with self._lock:
+            folder = self.folder_of(app_id)
+            rec = self._read_record(folder)
+            bin_dir = self.trash_dir / f"{folder.name[:TRASH_NAME_MAX - 8]} - files"
+            made = not bin_dir.exists()
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            stem, ext = os.path.splitext(path.name)
+            dest = self._unique_in(bin_dir, stem, ext)
+            try:
+                move_no_copy(path, dest)
+            except BaseException:
+                if made:
+                    try:
+                        bin_dir.rmdir()
+                    except OSError:
+                        pass
+                raise
             rec["files"] = [f for f in rec["files"] if f.get("file") != path.name]
-            dest = self._unique_trash(f"{folder.name} - {path.name}")
-            shutil.move(str(path), str(dest))
-        return self._mutate(app_id, apply)
+            try:
+                return self._save(folder, rec)
+            except BaseException:
+                try:
+                    move_no_copy(dest, path)        # put it back: record and folder agree
+                except (OSError, TrackerError):
+                    log.error("could not restore %s from trash", path.name)
+                raise
 
     def resolve_file(self, app_id: str, name: str) -> Path:
         """The path of `name` inside the application's folder, or NotFound.
@@ -815,24 +949,26 @@ class Store:
     # ------------------------------------------------------------ delete
 
     def _unique_trash(self, name: str) -> Path:
+        """trash/<name>, or '<name> (<time stamp>[-n])'; at most TRASH_NAME_MAX chars."""
         self.trash_dir.mkdir(parents=True, exist_ok=True)
-        target = self.trash_dir / name
-        if target.exists():
-            stamp = self.clock().strftime("%Y%m%d-%H%M%S")
-            stem, ext = os.path.splitext(name)
-            target = self.trash_dir / f"{stem} ({stamp}){ext}"
-            n = 2
-            while target.exists():
-                target = self.trash_dir / f"{stem} ({stamp}-{n}){ext}"
-                n += 1
+        target = self.trash_dir / name[:TRASH_NAME_MAX]
+        stamp = self.clock().strftime("%Y%m%d-%H%M%S")
+        n = 1
+        while target.exists():
+            suffix = f" ({stamp})" if n == 1 else f" ({stamp}-{n})"
+            target = self.trash_dir / (name[:TRASH_NAME_MAX - len(suffix)].rstrip(" .") + suffix)
+            n += 1
         return target
 
     def delete(self, app_id: str) -> Path:
-        """Move the whole application folder to trash/. Returns its new path."""
+        """Move the whole application folder to trash/ in one rename. Returns its new path.
+
+        Raises FileInUse (and changes nothing) if a file in it is open elsewhere.
+        """
         with self._lock:
             folder = self.folder_of(app_id)
             dest = self._unique_trash(folder.name)
-            shutil.move(str(folder), str(dest))
+            move_no_copy(folder, dest)
             self._folders.pop(app_id, None)
             return dest
 

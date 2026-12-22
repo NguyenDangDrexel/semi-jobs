@@ -51,8 +51,9 @@ def docx_bytes(text="Sample CV") -> bytes:
 
 @pytest.fixture
 def data_dir(tmp_path):
-    # Non-ASCII on purpose: the real default is ...\OneDrive\Tài liệu\JobApplications
-    return tmp_path / "OneDrive" / "Tài liệu" / "JobApplications"
+    # Non-ASCII on purpose: localized or synced Documents folders often have
+    # accented or non-Latin names.
+    return tmp_path / "Sync é" / "Docs ệ 文件" / "JobApplications"
 
 
 @pytest.fixture
@@ -345,9 +346,16 @@ def test_duplicate_cv_lookup_by_hash(store, tmp_path):
 def test_remove_file_goes_to_trash(store, tmp_path):
     rec = store.create_from_job(JOB)
     entry = store.add_file(rec["id"], pdf_bytes(), "cv.pdf")
+    folder = store.folder_of(rec["id"])
     out = store.remove_file(rec["id"], entry["file"])
-    assert out["files"] == []
-    assert any(p.name.endswith("cv - cv.pdf") for p in store.trash_dir.iterdir())
+    assert out["files"] == [] and store.load(rec["id"])["files"] == []
+    assert not (folder / entry["file"]).exists()
+    assert (store.trash_dir / f"{folder.name} - files" / "cv - cv.pdf").is_file()
+    # the same name again does not overwrite the first one in the trash
+    entry = store.add_file(rec["id"], pdf_bytes("2"), "cv.pdf")
+    store.remove_file(rec["id"], entry["file"])
+    assert sorted(p.name for p in (store.trash_dir / f"{folder.name} - files").iterdir()) == \
+        ["cv - cv (2).pdf", "cv - cv.pdf"]
     with pytest.raises(ValueError):
         store.remove_file(rec["id"], "application.json")
 
@@ -360,7 +368,7 @@ def test_remove_file_goes_to_trash(store, tmp_path):
     ("CON", "NUL"),
     ("A" * 200, "B" * 300),
     ("", ""),
-    ("Tài liệu", "Kỹ sư quy trình bán dẫn"),
+    ("Café Lumière", "Kỹ sư quy trình bán dẫn"),
     ("Line\nbreak\x00\x1f", "tab\there\u200b\ud800"),
     ("...", "   ..  "),
 ])
@@ -380,8 +388,8 @@ def test_folder_name_is_windows_safe(store, company, title):
 
 
 def test_folder_name_keeps_unicode_letters():
-    name = storage.folder_name("2026-12-22", "Tài liệu", "Kỹ sư", "abcd")
-    assert name == "2026-12-22_Tài-liệu_Kỹ-sư_abcd"
+    name = storage.folder_name("2026-12-22", "Café Lumière", "Kỹ sư", "abcd")
+    assert name == "2026-12-22_Café-Lumière_Kỹ-sư_abcd"
     assert storage.folder_name("2026-12-22", "", "", "zz") == "2026-12-22_unknown_untitled_zz"
     with pytest.raises(ValueError):
         storage.folder_name("22/12/2026", "a", "b", "abcd")
@@ -480,7 +488,7 @@ def test_folder_renamed_outside_app_is_found(store):
 # ---------------------------------------------------------------- atomic writes
 
 def test_atomic_write_keeps_old_content_on_failure(tmp_path, monkeypatch):
-    target = tmp_path / "Tài liệu" / "application.json"
+    target = tmp_path / "Docs ệ 文件" / "application.json"
     storage.atomic_write_json(target, {"v": 1})
 
     def boom(src, dst):
@@ -583,9 +591,9 @@ def test_corrupt_settings_file_is_kept_and_defaults_used(tmp_path):
 
 
 def test_app_dir_override(monkeypatch, tmp_path):
-    monkeypatch.setenv(st.ENV_HOME, str(tmp_path / "Tài liệu app"))
-    assert st.settings_path() == tmp_path / "Tài liệu app" / "settings.json"
-    assert st.index_path() == tmp_path / "Tài liệu app" / "index.sqlite3"
+    monkeypatch.setenv(st.ENV_HOME, str(tmp_path / "app ệ 文件"))
+    assert st.settings_path() == tmp_path / "app ệ 文件" / "settings.json"
+    assert st.index_path() == tmp_path / "app ệ 文件" / "index.sqlite3"
     monkeypatch.delenv(st.ENV_HOME)
     assert st.app_dir().name == "apptracker"
     assert not storage._is_within(st.app_dir().resolve(), storage.REPO_ROOT)
@@ -603,3 +611,201 @@ def test_main_checkout_root_from_worktree(tmp_path):
     assert st.main_checkout_root(main) == main
     s = st.Settings(data_folder="x", jobs_data_dir=str(tmp_path / "custom"))
     assert s.jobs_dir() == tmp_path / "custom"
+
+
+# ---------------------------------------------------------------- review fixes (T1)
+
+def _tree(path: Path) -> list[str]:
+    return sorted(str(p.relative_to(path)) for p in path.rglob("*"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to move an open file")
+def test_delete_with_open_file_changes_nothing(store):
+    rec = store.create_from_job(JOB)
+    store.save_jd(rec["id"], "JD")
+    entry = store.add_file(rec["id"], pdf_bytes(), "cv.pdf")
+    folder = store.folder_of(rec["id"])
+    before = _tree(store.root)
+    with open(folder / entry["file"], "rb"):          # like a PDF viewer holding the CV
+        with pytest.raises(storage.FileInUse, match="open in another program"):
+            store.delete(rec["id"])
+        with pytest.raises(storage.FileInUse):
+            store.remove_file(rec["id"], entry["file"])
+    assert _tree(store.root) == before
+    assert [r["id"] for r in store.list_all()] == [rec["id"]]
+    assert store.load(rec["id"])["files"] == [entry]
+    dest = store.delete(rec["id"])                     # closed now: works
+    assert (dest / "application.json").is_file() and (dest / entry["file"]).is_file()
+
+
+def test_locked_move_raises_file_in_use_and_changes_nothing(store, monkeypatch):
+    """Any OS: a rename refused with PermissionError is retried, then reported."""
+    rec = store.create_from_job(JOB)
+    entry = store.add_file(rec["id"], pdf_bytes(), "cv.pdf")
+    before = _tree(store.root)
+    calls = []
+
+    def locked(src, dst):
+        calls.append(src)
+        raise PermissionError(32, "being used by another process")
+    monkeypatch.setattr(storage.os, "rename", locked)
+    monkeypatch.setattr(storage.time, "sleep", lambda s: None)
+    with pytest.raises(storage.FileInUse):
+        store.delete(rec["id"])
+    with pytest.raises(storage.FileInUse):
+        store.remove_file(rec["id"], entry["file"])
+    assert len(calls) == 10                            # 5 tries each
+    assert _tree(store.root) == before
+    assert store.load(rec["id"])["files"] == [entry]
+
+
+def test_move_never_copies(store, monkeypatch):
+    import shutil
+    monkeypatch.setattr(shutil, "copytree", lambda *a, **k: pytest.fail("copied"))
+    monkeypatch.setattr(shutil, "copy2", lambda *a, **k: pytest.fail("copied"))
+    rec = store.create_from_job(JOB)
+    entry = store.add_file(rec["id"], pdf_bytes(), "cv.pdf")
+    store.remove_file(rec["id"], entry["file"])
+    store.delete(rec["id"])
+
+
+def test_remove_file_restores_file_if_record_save_fails(store, monkeypatch):
+    rec = store.create_from_job(JOB)
+    entry = store.add_file(rec["id"], pdf_bytes(), "cv.pdf")
+    folder = store.folder_of(rec["id"])
+    monkeypatch.setattr(storage, "atomic_write_json",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        store.remove_file(rec["id"], entry["file"])
+    monkeypatch.undo()
+    assert (folder / entry["file"]).is_file()
+    assert store.load(rec["id"])["files"] == [entry]
+
+
+def test_delete_twice_same_name_in_trash(store, clock):
+    a = store.create_from_job(JOB)
+    name = store.folder_of(a["id"]).name
+    d1 = store.delete(a["id"])
+    (store.applications_dir / name).mkdir()
+    (store.applications_dir / name / "application.json").write_text(
+        json.dumps({"id": a["id"]}), encoding="utf-8")
+    d2 = store.delete(a["id"])
+    assert d1.name == name and d2.name == f"{name} (20261220-091000)"
+    assert len(d2.name) <= storage.TRASH_NAME_MAX
+
+
+def test_bom_in_hand_edited_json_is_read(store, tmp_path):
+    rec = store.create_from_job(JOB)
+    path = store.folder_of(rec["id"]) / "application.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["notes"] = "edited by hand"
+    path.write_text(json.dumps(data), encoding="utf-8-sig")   # PowerShell 5 adds a BOM
+    store._folders.clear()
+    good, bad = store.scan()
+    assert len(good) == 1 and bad == []
+    assert store.load(rec["id"])["notes"] == "edited by hand"
+    assert store.update(rec["id"], contact="x")["notes"] == "edited by hand"
+    (store.folder_of(rec["id"]) / "job_description.md").write_text("JD", encoding="utf-8-sig")
+    assert store.read_jd(rec["id"]) == "JD"
+    spath = tmp_path / "settings.json"
+    spath.write_text(json.dumps({"stale_days": 30}), encoding="utf-8-sig")
+    assert st.load(spath).stale_days == 30 and spath.exists()
+
+
+def test_snapshot_urls_must_be_web_links(store):
+    m = store.create_manual(company="A", title="B", url="https://ok.example/")
+    for bad in ("javascript:alert(document.domain)", "data:text/html,x", "file:///C:/x",
+                " javascript:alert(1)", "https://bad url"):
+        with pytest.raises(ValueError):
+            store.update(m["id"], job_snapshot={"url": bad})
+    assert store.load(m["id"])["job_snapshot"]["url"] == "https://ok.example/"
+    assert store.update(m["id"], job_snapshot={"url": ""})["job_snapshot"]["url"] is None
+    out = store.update(m["id"], job_snapshot={"url": "http://new.example/x", "title": "C"})
+    assert out["job_snapshot"]["url"] == "http://new.example/x"
+    # a hostile url from a feed is dropped, not stored
+    rec = store.create_from_job(dict(JOB, url="javascript:alert(1)"))
+    assert rec["job_snapshot"]["url"] is None
+    linked = store.link_job(rec["id"], dict(JOB, id="Micron:NEW", url="vbscript:x"))
+    assert linked["job_snapshot"]["url"] is None
+
+
+def test_data_folder_containing_the_repo_is_refused(tmp_path):
+    with pytest.raises(DataFolderError, match="contain the repo"):
+        storage.check_data_folder(storage.REPO_ROOT.parent)
+    repo = tmp_path / "work" / "semi-jobs"
+    repo.mkdir(parents=True)
+    for p in (tmp_path / "work", tmp_path):
+        with pytest.raises(DataFolderError, match="contain the repo"):
+            storage.check_data_folder(p, repo_root=repo)
+    assert storage.check_data_folder(tmp_path / "work" / "data", repo_root=repo)
+
+
+def test_data_folder_containing_the_main_checkout_is_refused(tmp_path):
+    main = tmp_path / "parent" / "semi-jobs"
+    (main / ".git" / "worktrees" / "tracker").mkdir(parents=True)
+    (main / "site").mkdir()
+    wt = tmp_path / "elsewhere" / "semi-jobs-tracker"
+    wt.mkdir(parents=True)
+    (wt / ".git").write_text(f"gitdir: {main / '.git' / 'worktrees' / 'tracker'}\n",
+                             encoding="utf-8")
+    with pytest.raises(DataFolderError, match="contain the repo"):
+        storage.check_data_folder(tmp_path / "parent", repo_root=wt)
+    with pytest.raises(DataFolderError):
+        storage.check_data_folder(main / "JobApplications", repo_root=wt)
+    assert storage.check_data_folder(tmp_path / "elsewhere" / "data", repo_root=wt)
+
+
+def test_too_long_data_folder_is_refused(tmp_path):
+    base = str(tmp_path / "x")
+    long_root = base + "y" * (storage.MAX_DATA_FOLDER_LEN + 1 - len(base))
+    assert len(long_root) == storage.MAX_DATA_FOLDER_LEN + 1
+    with pytest.raises(DataFolderError, match="260 characters"):
+        Store(long_root)
+    assert not Path(long_root).exists()
+    with pytest.raises(st.SettingsError, match="at most 131"):
+        st.validate(st.Settings(data_folder=long_root))
+
+
+def test_longest_allowed_data_folder_keeps_every_path_short(tmp_path, clock):
+    base = str(tmp_path / "Docs ệ ")
+    if len(base) > storage.MAX_DATA_FOLDER_LEN - 5:
+        pytest.skip("temp dir path too long for this check")
+    root = Path(base + "z" * (storage.MAX_DATA_FOLDER_LEN - len(base)))
+    assert len(str(root)) == storage.MAX_DATA_FOLDER_LEN
+    s = Store(root, clock=clock)
+    assert s.file_name_max == storage.MIN_FILE_NAME
+    rec = s.create_from_job({"id": "A:1", "company": "C" * 40, "title": "T" * 80})
+    long_name = "ệ" * 120 + ".pdf"
+    paths = []
+    for _ in range(3):
+        e = s.add_file(rec["id"], pdf_bytes(), long_name)
+        assert e["file"].endswith(".pdf") and e["original_name"] == long_name
+        paths.append(s.folder_of(rec["id"]) / e["file"])
+        s.remove_file(rec["id"], e["file"])
+    s.add_file(rec["id"], pdf_bytes(), long_name, kind="cover_letter")
+    s.save_jd(rec["id"], "JD", html="<p>JD</p>")
+    for i in range(12):                               # folder-name collisions stay short
+        s.create_from_job({"id": f"A:{i + 2}", "company": "C" * 40, "title": "T" * 80})
+    s.delete(rec["id"])
+    every = list(root.rglob("*"))
+    assert every and max(len(str(p)) for p in every) <= storage.WIN_MAX_PATH
+    assert all(len(p.name) <= storage.FOLDER_NAME_MAX
+               for p in s.applications_dir.iterdir())
+
+
+def test_file_names_fit_utf8_byte_limit():
+    out = storage.safe_filename("ệ" * 120 + ".pdf")
+    assert out.endswith(".pdf") and len(out.encode("utf-8")) <= storage.FILE_NAME_MAX_BYTES
+
+
+@pytest.mark.parametrize("head,ok", [
+    (b"%PDF-1.7\n", True),
+    (b"\xef\xbb\xbf%PDF-1.4\n", True),
+    (b"\r\n  %PDF-1.4\n", True),
+    (b"<html>" + b" " * 100 + b"%PDF-1.4", False),
+    (b"MZ\x90\x00%PDF-1.4", False),
+    (b"\x00%PDF-1.4", False),
+    (b"%PDF", False),
+])
+def test_pdf_sniff_requires_header_at_start(head, ok):
+    assert storage.sniff_ok(".pdf", head) is ok

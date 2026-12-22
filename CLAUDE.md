@@ -76,7 +76,11 @@ and design decisions: README.md.
   with application.json (source of truth), job_description.md/.html, copied
   files (`cv - <orig>`), trash/, backups/. Atomic writes; uploads 20 MB +
   extension allow-list + magic bytes; `resolve_file` only inside the folder;
-  `check_data_folder` refuses any folder inside a git checkout.
+  `check_data_folder` refuses any folder inside a git checkout, any folder
+  containing the repo/main checkout, and paths > `MAX_DATA_FOLDER_LEN` (131,
+  Windows 260-char limit). Delete/remove-file are one `os.rename`
+  (`move_no_copy`), never copy+delete; a locked file raises `FileInUse`.
+  tests/conftest.py points `APPTRACKER_HOME` at tmp_path for every test.
 - `apptracker/index.py` — `Index(db_path, cv_text_fn=...)`: FTS5 (LIKE
   fallback); `sync(store)` on startup, `index_one` after edits, `rebuild`.
 - `apptracker/settings.py` — `load/save/validate`, `default_data_folder()`,

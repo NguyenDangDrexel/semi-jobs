@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -99,3 +100,16 @@ def test_default_locations_are_outside_repo():
     assert not storage._is_within(st.default_data_folder().resolve(), REPO)
     assert not storage._is_within(st.app_dir().resolve(), REPO)
     storage.check_data_folder(st.default_data_folder())
+
+
+def test_data_folder_containing_repo_refused():
+    for target in (REPO.parent, st.main_checkout_root().parent):
+        with pytest.raises(DataFolderError, match="contain the repo"):
+            storage.check_data_folder(target)
+
+
+def test_tests_never_use_the_real_user_data_dir(tmp_path):
+    """conftest.py points APPTRACKER_HOME at a temp folder for every test."""
+    home = Path(os.environ["APPTRACKER_HOME"])
+    assert home == tmp_path / "apptracker-home"
+    assert st.settings_path().parent == home and st.index_path().parent == home

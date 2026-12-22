@@ -20,8 +20,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from apptracker.storage import (REPO_ROOT, STATUSES, DataFolderError, TrackerError,
-                                atomic_write_json, check_data_folder)
+from apptracker.storage import (STATUSES, DataFolderError, TrackerError, atomic_write_json,
+                                check_data_folder, main_checkout_root)
 
 log = logging.getLogger(__name__)
 
@@ -57,33 +57,10 @@ def index_path(home: Path | None = None) -> Path:
 
 
 def default_data_folder() -> Path:
-    """<Documents>/JobApplications. On Windows this follows a Documents folder
-    moved into OneDrive (and its localized name, e.g. 'Tài liệu')."""
+    """<Documents>/JobApplications, using the OS's own Documents folder (so a
+    Documents folder that was moved, synced or has a localized name is followed)."""
     import platformdirs
     return Path(platformdirs.user_documents_dir()) / DATA_FOLDER_NAME
-
-
-def main_checkout_root(repo_root: Path = REPO_ROOT) -> Path:
-    """The main checkout when running from a linked git worktree, else repo_root.
-
-    A worktree's .git is a file 'gitdir: <main>/.git/worktrees/<name>'.
-    Read only; never writes anything there.
-    """
-    git = repo_root / ".git"
-    try:
-        if git.is_file():
-            text = git.read_text(encoding="utf-8", errors="replace").strip()
-            if text.startswith("gitdir:"):
-                gitdir = Path(text.split(":", 1)[1].strip())
-                if not gitdir.is_absolute():
-                    gitdir = (repo_root / gitdir).resolve()
-                if gitdir.parent.name == "worktrees" and gitdir.parents[1].name == ".git":
-                    main = gitdir.parents[2]
-                    if (main / "site").is_dir():
-                        return main
-    except OSError:
-        pass
-    return repo_root
 
 
 @dataclass
@@ -190,7 +167,7 @@ def load(path: Path | None = None) -> Settings:
     """
     path = path or settings_path()
     try:
-        raw = path.read_text(encoding="utf-8")
+        raw = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return defaults()
     try:

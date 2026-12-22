@@ -64,7 +64,7 @@ def index_jobs(data: Any) -> dict[str, dict]:
 
 
 def read_jobs_file(path: str | Path) -> dict[str, dict]:
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:
         return index_jobs(json.load(f))
 
 
@@ -297,7 +297,9 @@ def parse_marks(data: Any) -> dict[str, dict]:
     """Validate an exported marks file. -> {job_id: {"status", "date"}} (marked ones only)."""
     if isinstance(data, (bytes, str)):
         try:
-            data = json.loads(data)
+            if isinstance(data, bytes):
+                data = data.decode("utf-8-sig")
+            data = json.loads(data.lstrip("\ufeff"))
         except ValueError as e:
             raise MarksFormatError(f"not JSON: {e}") from None
     if not isinstance(data, dict) or data.get("version") != MARKS_VERSION:
@@ -332,14 +334,23 @@ def plan_marks_import(marks_data: Any, records: Iterable[dict], jobs_index: dict
     Existing records are never changed. Raises MarksFormatError on a bad file.
     """
     marks = parse_marks(marks_data)
-    tracked = {r.get("job_id"): r for r in records if r.get("job_id")}
+    tracked: dict[str, dict] = {}
+    for r in records:
+        # a record linked to a repost still owns its old job id
+        for link in r.get("job_links") or []:
+            if isinstance(link, dict) and link.get("from"):
+                tracked.setdefault(link["from"], r)
+    for r in records:
+        if r.get("job_id"):
+            tracked[r["job_id"]] = r
     plan: dict[str, list] = {"create": [], "skip": [], "unknown": []}
     for job_id in sorted(marks):
         m = marks[job_id]
         if job_id in tracked:
             rec = tracked[job_id]
+            how = "" if rec.get("job_id") == job_id else f", linked to repost {rec.get('job_id')}"
             plan["skip"].append({"job_id": job_id, "app_id": rec["id"],
-                                 "reason": f"already tracked ({rec.get('status')})"})
+                                 "reason": f"already tracked ({rec.get('status')}{how})"})
             continue
         job = (jobs_index or {}).get(job_id) or (closed_index or {}).get(job_id)
         if job is None:
@@ -357,14 +368,19 @@ CSV_COLUMNS = ("id", "job_id", "source", "company", "title", "location", "url", 
                "posting_closed_on", "created_at", "updated_at")
 
 
+_FORMULA_START = "=+-@\uff1d\uff0b\uff0d\uff20"     # ASCII and full-width
+
+
 def _csv_safe(v: Any) -> str:
-    """Text for a cell; a leading = + - @ is quoted so spreadsheets don't run it."""
+    """Text for a cell; one that a spreadsheet could read as a formula (= + - @,
+    also full-width or after leading whitespace/newlines) gets a leading '."""
     if v is None:
         return ""
     if isinstance(v, (list, tuple)):
         v = "; ".join(str(x) for x in v)
     s = str(v)
-    if s and s[0] in "=+-@\t\r":
+    stripped = s.lstrip(" \t\r\n\u00a0\u3000")
+    if s and (s[0] in "\t\r\n" or (stripped and stripped[0] in _FORMULA_START)):
         s = "'" + s
     return s
 
@@ -407,7 +423,7 @@ def csv_text(rows: list[list[str]]) -> str:
 def ics_escape(text: Any) -> str:
     s = str(text or "").replace("\r\n", "\n").replace("\r", "\n")
     s = s.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
-    return "".join(c for c in s if c == "\t" or ord(c) >= 32)
+    return "".join(c for c in s if c == "\t" or (ord(c) >= 32 and ord(c) != 127))
 
 
 def _fold(line: str) -> str:
