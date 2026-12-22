@@ -551,3 +551,30 @@ Decisions made while building, that change what you see:
   never changes existing records and lists unknown job IDs.
 - **CSV export** prefixes cells starting with `= + - @` with `'` so a
   spreadsheet does not run them as formulas.
+- **Local server** (`python -m apptracker`, T3): binds 127.0.0.1 only, port
+  8766 or the next free one. A random token per launch is injected into the
+  page and must come back in the `X-Tracker-Token` header on every `/api`
+  call (reads too) and every non-GET; it is never put in a URL or cookie, so
+  the page fetches files with the header and shows them from Blob URLs. The
+  Host header must be `127.0.0.1:<port>` or `localhost:<port>` (DNS
+  rebinding), and a non-GET `Origin`, if sent, must be the same origin.
+- **No file is served as HTML** from the tracker's origin: PDFs inline as
+  `application/pdf`, everything else as a download, always with `nosniff` and
+  `Content-Security-Policy: sandbox`. The saved `job_description.html` is
+  never served; .docx previews are plain text blocks (mammoth, images dropped).
+- **Uploads** are capped while being read (20 MB + 1 MB form overhead): an
+  oversized body gets 413 before anything is written. Type = extension
+  allow-list + magic bytes.
+- **CV text** is read in a separate process with a 20 s limit, only for the
+  local search index. An unreadable or slow file gives a note and never fails
+  the save. There is no JD-CV keyword match (dropped 2026-12-22).
+- **`report.html`** (phone, TRACKER_SPEC 9.1) is inert: inline CSS, no
+  script, no images or fonts, a CSP meta tag with `default-src 'none'`, every
+  text escaped, the JD as plain text in `<details>`. Notes, contacts and CV
+  contents stay out (only the CV's name). It is rewritten about 1 s after a
+  change and on startup, and only when its content changed (hash in a
+  trailing comment), so the sync client does not upload it on every start.
+- **`--data-folder`** applies to that launch only; it is saved only if you
+  then save Settings on a first run.
+- **Backups** (`POST /api/backup`, Settings → Backup now): a zip of the data
+  folder without `backups/`, in `backups/`; the last 10 are kept.

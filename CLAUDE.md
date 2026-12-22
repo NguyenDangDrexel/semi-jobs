@@ -11,6 +11,8 @@ and design decisions: README.md.
 - `.venv/Scripts/python -m scraper --only Micron` — one company (others keep their data)
 - `.venv/Scripts/python -m scraper [--no-details]` — full run, writes site/data/ and state/
 - `.venv/Scripts/python -m http.server 8000 -d site` — preview (file:// does not work)
+- `.venv/Scripts/python -m apptracker [--no-browser] [--data-folder P]` — the local
+  application tracker (branch `tracker`; needs requirements-tracker.txt)
 - `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\daily_update.ps1 [-Force]`
   — publish a refresh (scrape + commit + push); or
   `Start-ScheduledTask -TaskName "semi-jobs daily update"`
@@ -89,6 +91,19 @@ and design decisions: README.md.
   repost_candidates, plan_marks_import (marks file format in its docstring),
   csv_rows, ics_text.
 - `apptracker/cvtext.py` — CV text + JD/CV keyword match (T2).
+- `apptracker/api.py` — FastAPI app (`create_app(port=, token=, ...)`, T3):
+  serves site/ with `window.TRACKER={token, apiBase}` injected (CSP nonce),
+  jobs.json/closed.json/status.json read-only from `settings.jobs_dir()`, and
+  `/api/*` (route list and shapes in its docstring). `GuardMiddleware`: Host
+  127.0.0.1/localhost:<port>, same Origin on non-GET, `X-Tracker-Token` on
+  every /api call and non-GET. `Tracker` holds the Store/Index/settings;
+  tests inject clock, jd_fetch, cv_extract, opener, report_delay=0.
+- `apptracker/report.py` — `<data folder>/report.html` for the phone:
+  `build_html` (pure), `generate`, `Debouncer` (1 s; flushed on stop).
+- `apptracker/__main__.py` — `python -m apptracker [--port N] [--no-browser]
+  [--data-folder P]`: uvicorn on 127.0.0.1 only, prints the URL (never the
+  token); stop with Ctrl+C or `POST /api/quit`. Live checks: set
+  `APPTRACKER_HOME` and `--data-folder` to temp folders, never the real ones.
 - Tests: tests/test_tracker_*.py (tmp_path only, generated sample files);
   test_tracker_privacy.py fails if tracker data is ever tracked by git.
 
