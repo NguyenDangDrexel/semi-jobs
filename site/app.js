@@ -1281,11 +1281,19 @@ const SemiJobs = (() => {
     return true;
   }
 
-  /** <pages url>data/<file> for an https:// Pages address, else null. */
+  /** <origin + path>/data/<file> for an https:// Pages address, else null:
+   *  no user name or password, no backslash or space, a dotted host name. */
   function pagesDataUrl(base, file) {
-    const b = str(base).trim();
-    if (!/^https:\/\/[^\s/?#]+\.[^\s/?#]+(\/[^\s?#]*)?$/i.test(b)) return null;
-    return b.replace(/\/*$/, "/") + "data/" + file;
+    const raw = str(base).trim();
+    if (!raw || /[\\\s]/.test(raw) || typeof URL !== "function") return null;
+    let u;
+    try {
+      u = new URL(raw);
+    } catch (e) {
+      return null;
+    }
+    if (u.protocol !== "https:" || u.username || u.password || !/^[^.]+(\.[^.]+)+$/.test(u.hostname)) return null;
+    return u.origin + u.pathname.replace(/\/*$/, "/") + "data/" + file;
   }
 
   /** Tracker mode only: shows the job list of the published site instead of

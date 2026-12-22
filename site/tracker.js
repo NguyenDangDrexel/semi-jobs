@@ -966,8 +966,9 @@ const SemiTracker = (() => {
     return x.markdown === y.markdown && x.text === y.text;
   }
 
-  /** The Settings statuses box (one per line) -> {list} or {error}. Mirrors
-   *  settings.validate: 1-40 characters, no duplicates, Saved and Applied kept. */
+  /** The Settings statuses box (one per line) -> {list} or {error}: 1-40
+   *  characters, no duplicates, Saved and Applied kept (as settings.validate),
+   *  and stricter than the server so far: no control characters, at most 50. */
   function parseStatuses(text) {
     const list = [];
     for (const raw of str(text).split(/\r?\n/)) {
@@ -991,11 +992,20 @@ const SemiTracker = (() => {
     return n("create") + " new, " + n("skip") + " already tracked, " + n("unknown") + " unknown";
   }
 
-  /** An https:// Pages address with a trailing slash, or "" (not a valid one). */
+  /** An https:// Pages address as origin + path with a trailing slash, or ""
+   *  (not https, user name or password in it, a backslash or space, no dot in
+   *  the host name). The query and fragment are dropped. */
   function pagesUrl(s) {
-    const u = str(s).trim();
-    if (!/^https:\/\/[^\s/?#]+\.[^\s/?#]+(\/[^\s?#]*)?$/i.test(u)) return "";
-    return u.replace(/\/*$/, "/");
+    const raw = str(s).trim();
+    if (!raw || /[\\\s]/.test(raw) || typeof URL !== "function") return "";
+    let u;
+    try {
+      u = new URL(raw);
+    } catch (e) {
+      return "";
+    }
+    if (u.protocol !== "https:" || u.username || u.password || !/^[^.]+(\.[^.]+)+$/.test(u.hostname)) return "";
+    return u.origin + u.pathname.replace(/\/*$/, "/");
   }
 
   class ApiError extends Error {
@@ -1255,6 +1265,7 @@ const SemiTracker = (() => {
     }
     needsSetup = Boolean(setupState && setupState.needs_setup);
     pagesAtLoad = pagesUrl(setupState && setupState.pages_url);
+    syncLoadButton();
     if (needsSetup) {
       showSetupNotice();
       host.rerender();
@@ -1267,7 +1278,8 @@ const SemiTracker = (() => {
     reloadAttention();
   }
 
-  async function reloadApps() {
+  /** opts.keepPage: keep the rows shown so far in the jobs list. */
+  async function reloadApps(opts) {
     try {
       const data = await api("GET", "/applications");
       statuses = validStatuses(data.statuses) || statuses;
@@ -1286,7 +1298,7 @@ const SemiTracker = (() => {
     if (f.tStatus && f.tStatus !== UNTRACKED && !statuses.includes(f.tStatus)) {
       host.updateFilters({tStatus: ""});      // a status that no longer exists
     } else {
-      host.rerender();
+      host.rerender({keepPage: Boolean(opts && opts.keepPage)});
     }
     updateNav();
     if (current.view === "applications") renderApps();
@@ -1476,7 +1488,7 @@ const SemiTracker = (() => {
       busy.delete(job.id);
       refreshRow(job.id);
       toastError(e);
-      if (e.code === "duplicate") reloadApps();
+      if (e.code === "duplicate") reloadApps({keepPage: true});
     }
   }
 
@@ -2025,7 +2037,7 @@ const SemiTracker = (() => {
       } catch (e) {
         say(e.message + (st.statusDone ? " The application itself is saved; Save again to retry"
           + " the rest." : ""), true);
-        if (e.code === "duplicate") reloadApps();
+        if (e.code === "duplicate") reloadApps({keepPage: true});
       } finally {
         st.saving = false;
         saveBtn.disabled = false;
@@ -2254,8 +2266,13 @@ const SemiTracker = (() => {
     const s = setupState || {};
     ui.setup.hidden = false;
     ui.setup.textContent = "";
-    ui.setup.append(el("strong", "", "The tracker has no data folder yet, so it can't save anything. "),
-                    button("Set up the tracker", "btn-small", (e) => firstRunDialog(e.currentTarget)));
+    if (s.setup_error) {
+      ui.setup.append(el("strong", "", "The data folder can't be used, so the tracker can't save anything. "),
+                      button("Fix the data folder", "btn-small", (e) => firstRunDialog(e.currentTarget)));
+    } else {
+      ui.setup.append(el("strong", "", "The tracker has no data folder yet, so it can't save anything. "),
+                      button("Set up the tracker", "btn-small", (e) => firstRunDialog(e.currentTarget)));
+    }
     if (s.setup_error) ui.setup.appendChild(el("p", "", "Problem: " + s.setup_error));
   }
 
@@ -3186,6 +3203,7 @@ const SemiTracker = (() => {
   /** Disables btn, shows "Working…", then fn()'s text (or the error) in line.
    *  If fn re-rendered the view, the new line with the same id gets the text. */
   async function runAction(btn, line, fn) {
+    const hadFocus = Boolean(btn) && document.activeElement === btn;
     if (btn) btn.disabled = true;
     sayIn(line, "Working…");
     const target = () => (line.isConnected || !line.id ? line : $(line.id) || line);
@@ -3195,7 +3213,13 @@ const SemiTracker = (() => {
     } catch (e) {
       sayIn(target(), e && e.message ? e.message : String(e), true);
     }
-    if (btn && btn.isConnected) btn.disabled = false;
+    // The view may have been rebuilt: the button with the same id takes the focus back.
+    const b = btn && (btn.isConnected ? btn : (btn.id ? $(btn.id) : null));
+    if (!b) return;
+    if (b === btn) b.disabled = false;
+    if (b.id === "tr-set-load") b.disabled = !pagesAtLoad;
+    const now = document.activeElement;
+    if (hadFocus && (!now || now === btn || now === document.body || !now.isConnected)) b.focus();
   }
 
   /** Saves a Blob as a download named `name` (no navigation, revoked later). */
@@ -3528,7 +3552,7 @@ const SemiTracker = (() => {
       c.display_name = res.name || firstUse.original_name || c.display_name;
       toast(res.name ? "Name saved: " + res.name + "." : "Name removed.");
       renderCvs();
-      reloadApps();                  // the "CV used" column shows the name
+      reloadApps({keepPage: true});  // the "CV used" column shows the name
     } catch (e) {
       toastError(e);
       if (btn.isConnected) btn.disabled = false;
@@ -3569,6 +3593,12 @@ const SemiTracker = (() => {
       return;
     }
     renderSettings();
+  }
+
+  /** Settings may be on screen before setup-state told us the Pages address. */
+  function syncLoadButton() {
+    const b = $("tr-set-load");
+    if (b) b.disabled = !pagesAtLoad;
   }
 
   function setSection(title, id) {
@@ -3623,15 +3653,20 @@ const SemiTracker = (() => {
       renderSettings();
       return "Saved. The tracker now uses " + str(settingsData.settings && settingsData.settings.data_folder) + ".";
     }));
+    saveFolder.id = "tr-set-save-folder";
     const tools = el("div", "tr-tools");
     if (d.default_data_folder) {
-      tools.appendChild(button("Use the suggested folder", "btn-small", () => {
+      const suggested = button("Use the suggested folder", "btn-small", () => {
         folder.value = str(d.default_data_folder);
         folder.focus();
-      }));
+      });
+      suggested.id = "tr-set-suggested";
+      tools.appendChild(suggested);
     }
-    tools.appendChild(button("Open data folder", "btn-small", (e) => simplePost("/open-data-folder",
-                                                                               "Opened the data folder.", e.currentTarget)));
+    const openFolder = button("Open data folder", "btn-small", (e) => simplePost("/open-data-folder",
+                                                                                "Opened the data folder.", e.currentTarget));
+    openFolder.id = "tr-set-open-folder";
+    tools.appendChild(openFolder);
     folderSec.append(field("Data folder", folder, "tr-set-folder", "tr-grow"),
                      hint("Each application gets its own folder here, with the job description and copies"
                        + " of your files. Not inside the semi-jobs repository (the tracker refuses that)."
@@ -3656,11 +3691,12 @@ const SemiTracker = (() => {
     const savePages = button("Save address", "btn", () => runAction(savePages, pagesLine, async () => {
       const raw = pages.value.trim();
       const value = raw ? pagesUrl(raw) : "";
-      if (raw && !value) throw new Error("The address must start with https://, e.g. " + DEFAULT_PAGES_URL);
+      if (raw && !value) throw new Error("Use a plain https:// address, without a user name or password, e.g. " + DEFAULT_PAGES_URL);
       await putSettings({pages_url: value});
       renderSettings();
       return value === pagesAtLoad ? "Saved." : "Saved. Reload the page before loading from the new address.";
     }));
+    savePages.id = "tr-set-save-pages";
     const loadLine = statusLine("tr-set-load-msg");
     const loadPages = button("Load from my published site", "btn", () => runAction(loadPages, loadLine, async () => {
       if (!pagesAtLoad) throw new Error("Save the address of your published site first, then reload the page.");
@@ -3675,7 +3711,8 @@ const SemiTracker = (() => {
         ? " (updated " + fmtDateTime(res.generated_at) + ")" : "") + " in this tab. Reload the page to go back"
         + " to the local list.";
     }));
-    loadPages.disabled = !pagesAtLoad;
+    loadPages.id = "tr-set-load";
+    loadPages.disabled = !pagesAtLoad;      // syncLoadButton() updates it later
     jobsSec.append(field("Address of your published job site", pages, "tr-set-pages", "tr-grow"),
                    savePages, pagesLine,
                    hint("Secondary option: if the local list is old, show the published one in this tab."
@@ -3700,12 +3737,13 @@ const SemiTracker = (() => {
       renderSettings();
       return "Saved.";
     }));
+    saveSt.id = "tr-set-save-statuses";
     const stale = input("number", String(s.stale_days === undefined ? "" : s.stale_days));
     stale.min = "1";
     stale.max = "365";
     stale.step = "1";
     const staleLine = statusLine("tr-set-stale-msg");
-    const saveStale = button("Save", "btn", () => runAction(saveStale, staleLine, async () => {
+    const saveStale = button("Save days", "btn", () => runAction(saveStale, staleLine, async () => {
       const n = Number(stale.value);
       if (!Number.isInteger(n) || n < 1 || n > 365) throw new Error("Enter a whole number from 1 to 365.");
       await putSettings({stale_days: n});
@@ -3713,6 +3751,7 @@ const SemiTracker = (() => {
       renderSettings();
       return "Saved.";
     }));
+    saveStale.id = "tr-set-save-stale";
     stSec.append(field("Statuses, one per line, in order", list, "tr-set-statuses", "tr-grow"),
                  hint("Saved and Applied are required. Renaming a status does not change applications"
                    + " that already have the old name."), saveSt, stLine,
@@ -3730,6 +3769,7 @@ const SemiTracker = (() => {
       if (current.view === "applications" && appsQuery.q) runSearch();
       return "Search index rebuilt" + (parts.length ? " (" + parts.join(", ") + ")." : ".");
     }));
+    rebuild.id = "tr-set-rebuild";
     const bkLine = statusLine("tr-set-bk-msg");
     const backup = button("Back up now", "btn", () => runAction(backup, bkLine, async () => {
       const res = await api("POST", "/backup");
@@ -3738,6 +3778,7 @@ const SemiTracker = (() => {
         + " newest " + kept + (kept === 1 ? " backup" : " backups") + " in backups/"
         + (Array.isArray(res.deleted) && res.deleted.length ? "; removed " + res.deleted.length + " older." : ".");
     }));
+    backup.id = "tr-set-backup";
     mSec.append(hint("Search uses " + (d.index_mode === "fts5" ? "full-text search" : d.index_mode === "like"
       ? "simple matching (full-text search is not available in this Python)" : "an index that is not open yet")
       + ". Rebuild it if search results look wrong."), rebuild, idxLine,
@@ -3758,6 +3799,7 @@ const SemiTracker = (() => {
       saveBlob(blob, "job-applications-" + today() + ".csv", "text/csv");
       return "Downloaded job-applications-" + today() + ".csv.";
     }));
+    csv.id = "tr-set-csv";
     const icsLine = statusLine("tr-set-ics-msg");
     const ics = button("Export calendar (.ics)", "btn", () => runAction(ics, icsLine, async () => {
       const res = await api("POST", "/export/ics");
@@ -3765,6 +3807,7 @@ const SemiTracker = (() => {
       return "Wrote " + n + (n === 1 ? " event" : " events") + " (interviews and follow-ups) to " + str(res.path)
         + ". Import that file in your calendar app.";
     }));
+    ics.id = "tr-set-ics";
     exSec.append(hint("One row per application, for a spreadsheet."), withJdLabel, csv, csvLine,
                  hint("Interviews and follow-up dates as a calendar file in the data folder."), ics, icsLine);
     body.appendChild(exSec);
@@ -3774,7 +3817,9 @@ const SemiTracker = (() => {
 
     // tour
     const tourSec = setSection("Help", "tr-set-h-help");
-    tourSec.appendChild(button("Show the tour", "btn", (e) => showTour(e.currentTarget)));
+    const tour = button("Show the tour", "btn", (e) => showTour(e.currentTarget));
+    tour.id = "tr-set-tour";
+    tourSec.appendChild(tour);
     body.appendChild(tourSec);
 
     if (focusId) {
@@ -3826,6 +3871,16 @@ const SemiTracker = (() => {
     return sec;
   }
 
+  const ID_LIST_MAX = 50;
+
+  /** A list of job ids (text only), the first ID_LIST_MAX plus "and N more". */
+  function idList(items) {
+    const ul = el("ul", "tr-marks-list tr-id-list");
+    for (const t of items.slice(0, ID_LIST_MAX)) ul.appendChild(el("li", "", t));
+    if (items.length > ID_LIST_MAX) ul.appendChild(el("li", "muted", "and " + (items.length - ID_LIST_MAX) + " more"));
+    return ul;
+  }
+
   function renderMarksPlan(box, plan, data, line, pick) {
     box.textContent = "";
     const create = Array.isArray(plan.create) ? plan.create : [];
@@ -3846,11 +3901,14 @@ const SemiTracker = (() => {
       box.appendChild(ul);
     }
     if (skip.length) {
-      box.appendChild(hint(skip.length + " already tracked: left as they are."));
+      box.appendChild(el("h4", "", "Already tracked, left as they are (" + skip.length + ")"));
+      box.appendChild(idList(skip.map((x) => (x && typeof x === "object"
+        ? str(x.job_id) + (x.reason ? " (" + str(x.reason) + ")" : "") : str(x)))));
     }
     if (unknown.length) {
-      box.appendChild(hint(unknown.length + " unknown: not in the job list (closed more than 30 days ago,"
-        + " or from another site). They are not imported."));
+      box.appendChild(el("h4", "", "Unknown, not imported (" + unknown.length + ")"));
+      box.appendChild(hint("Not in the job list: closed more than 30 days ago, or from another site."));
+      box.appendChild(idList(unknown.map((x) => str(x))));
     }
     const go = button(create.length ? "Import " + create.length + (create.length === 1 ? " application"
       : " applications") : "Nothing to import", "btn tr-primary", () => runAction(go, line, async () => {
@@ -3858,11 +3916,12 @@ const SemiTracker = (() => {
       const n = (k) => (Array.isArray(res[k]) ? res[k].length : 0);
       box.textContent = "";
       pick.value = "";
-      await reloadApps();
+      await reloadApps({keepPage: true});
       reloadAttention();
       return "Imported: " + n("created") + " added, " + n("skipped") + " already tracked, " + n("unknown")
         + " unknown.";
     }));
+    go.id = "tr-set-import";
     go.disabled = !create.length;
     box.appendChild(go);
   }
@@ -3876,7 +3935,8 @@ const SemiTracker = (() => {
     if (firstRunOpen) return;
     firstRunOpen = true;
     const s = setupState || {};
-    const dlg = modal("Welcome: set up the tracker", "tr-firstrun tr-wide");
+    const fixing = Boolean(s.setup_error);      // settings exist, but their folder is unusable
+    const dlg = modal(fixing ? "Fix the data folder" : "Welcome: set up the tracker", "tr-firstrun tr-wide");
     dlg.onClose(() => { firstRunOpen = false; });
     const folder = input("text", str(s.data_folder || s.default_data_folder));
     folder.spellcheck = false;
@@ -3886,11 +3946,15 @@ const SemiTracker = (() => {
     const err = el("p", "tr-error");
     err.setAttribute("role", "alert");
     err.hidden = true;
-    dlg.body.appendChild(el("p", "", "The tracker keeps your applications on this computer only, in a data"
-      + " folder you choose. Each application gets its own folder with the job description and copies of"
-      + " your files."));
-    if (s.setup_error) dlg.body.appendChild(el("p", "tr-error", "The folder in your settings can't be used: "
-      + str(s.setup_error)));
+    if (fixing) {
+      dlg.body.appendChild(el("p", "tr-error", "The folder in your settings can't be used: " + str(s.setup_error)));
+      dlg.body.appendChild(el("p", "", "Choose the folder again (for example after reconnecting a drive), or"
+        + " another one. The tracker does not move or delete anything."));
+    } else {
+      dlg.body.appendChild(el("p", "", "The tracker keeps your applications on this computer only, in a data"
+        + " folder you choose. Each application gets its own folder with the job description and copies of"
+        + " your files."));
+    }
     dlg.body.append(field("Data folder", folder, "tr-fr-folder"),
                     hint((s.default_data_folder ? "Suggested: " + str(s.default_data_folder) + ". " : "")
                       + "Not inside the semi-jobs repository. A folder in OneDrive or Dropbox lets you"
@@ -3909,7 +3973,7 @@ const SemiTracker = (() => {
         return;
       }
       if (raw && !url) {
-        err.textContent = "The address must start with https://.";
+        err.textContent = "Use a plain https:// address, without a user name or password.";
         err.hidden = false;
         pages.focus();
         return;
@@ -3923,14 +3987,18 @@ const SemiTracker = (() => {
         }
         dlg.close("saved");
         await afterSetup();
-        showTour();
+        const savedUrl = pagesUrl(res.settings && res.settings.pages_url !== undefined ? res.settings.pages_url : url);
+        if (savedUrl !== pagesAtLoad) {
+          toast("Saved. Reload the page to load from the new address of your published site.", "info", true);
+        }
+        if (!fixing) showTour();
       } catch (e) {
         err.textContent = e.message;
         err.hidden = false;
         ok.disabled = false;
       }
     };
-    const ok = button("Save and continue", "btn tr-primary", save);
+    const ok = button(fixing ? "Use this folder" : "Save and continue", "btn tr-primary", save);
     dlg.box.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && e.target && e.target.tagName === "INPUT") {
         e.preventDefault();
@@ -3951,7 +4019,7 @@ const SemiTracker = (() => {
     if (needsSetup) showSetupNotice();
     else ui.setup.hidden = true;
     if (!needsSetup) {
-      await reloadApps();
+      await reloadApps({keepPage: true});
       reloadAttention();
     }
     if (current.view === "cvs") loadCvs();

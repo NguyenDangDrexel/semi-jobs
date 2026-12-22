@@ -28,7 +28,21 @@ APP_JS = (SITE / "app.js").read_text(encoding="utf-8")
 TRACKER_JS = (SITE / "tracker.js").read_text(encoding="utf-8")
 CSS = (SITE / "style.css").read_text(encoding="utf-8")
 NODE = shutil.which("node")
-needs_node = pytest.mark.skipif(NODE is None, reason="Node.js not installed")
+
+
+def _node_major() -> int:
+    """Node's major version, 0 when missing or unreadable."""
+    if NODE is None:
+        return 0
+    try:
+        out = subprocess.run([NODE, "--version"], capture_output=True, text=True, timeout=30).stdout
+        return int(re.match(r"v(\d+)", out.strip()).group(1))
+    except (OSError, subprocess.SubprocessError, AttributeError, ValueError):
+        return 0
+
+
+# Node 20+: the tests use the global File, Blob, FormData and URL.createObjectURL.
+needs_node = pytest.mark.skipif(_node_major() < 20, reason="Node.js 20 or newer not installed")
 TOKEN = "test-token-" + "k" * 40
 
 

@@ -60,14 +60,20 @@ assert.strictEqual(T.marksPlanSummary({create: [1, 2], skip: [1], unknown: [1, 2
 assert.strictEqual(T.marksPlanSummary(null), "0 new, 0 already tracked, 0 unknown");
 assert.strictEqual(T.pagesUrl("https://nguyendangdrexel.github.io/semi-jobs"), T.DEFAULT_PAGES_URL);
 assert.strictEqual(T.pagesUrl(" https://a.example "), "https://a.example/");
-for (const bad of ["http://a.example/", "javascript:alert(1)", "https://", "https://localhost/",
-                   "https://a.example/?x=1", "//a.example/", ""]) {
+// only origin + path are kept
+assert.strictEqual(T.pagesUrl("https://A.Example/semi-jobs?x=1#top"), "https://a.example/semi-jobs/");
+const TRICKS = ["https://user:pw@evil.example/", "https://good.github.io@evil.example/",
+                "https://evil.example\\@good.github.io/", "https://evil.example\\.good.github.io/",
+                "https://:pw@evil.example/", "https://a.example/ x", "http://a.example/",
+                "javascript:alert(1)", "https://", "https://localhost/", "//a.example/", "ftp://a.example/",
+                "data:text/html,x", ""];
+for (const bad of TRICKS) {
   assert.strictEqual(T.pagesUrl(bad), "", bad);
+  assert.strictEqual(S.pagesDataUrl(bad, "jobs.json"), null, bad);
 }
 assert.strictEqual(S.pagesDataUrl(T.DEFAULT_PAGES_URL, "jobs.json"), T.DEFAULT_PAGES_URL + "data/jobs.json");
 assert.strictEqual(S.pagesDataUrl("https://a.example/x", "jobs.json"), "https://a.example/x/data/jobs.json");
-assert.strictEqual(S.pagesDataUrl("http://a.example/", "jobs.json"), null);
-assert.strictEqual(S.pagesDataUrl("https://a.example/#x", "jobs.json"), null);
+assert.strictEqual(S.pagesDataUrl("https://a.example/x/?q=1#f", "jobs.json"), "https://a.example/x/data/jobs.json");
 
 // marks export: at most MAX_MARKS (the tracker refuses more), the most recent ones
 const small = S.marksExport({saved: {a: "2026-01-01", b: "2026-03-01", c: true},
@@ -152,7 +158,7 @@ function respond(c) {
   if (u === "data/status.json") return {body: STATUS};
   if (u === "/api/setup-state") {
     return {body: {configured: !state.needsSetup, needs_setup: state.needsSetup, setup_error: null,
-                   data_folder: DEFAULT_FOLDER, default_data_folder: DEFAULT_FOLDER, pages_url: "",
+                   data_folder: DEFAULT_FOLDER, default_data_folder: DEFAULT_FOLDER, pages_url: PAGES,
                    jobs_dir: "C:\\repo\\site\\data", jobs_loaded: true}};
   }
   if (u === "/api/settings" && c.method === "POST") {
@@ -161,7 +167,8 @@ function respond(c) {
       return {status: 400, body: {error: "the data folder must not be inside a git checkout", code: "invalid"}};
     }
     state.needsSetup = false;
-    return {body: {configured: true, setup_error: null, settings: {data_folder: json(c).data_folder}}};
+    return {body: {configured: true, setup_error: null,
+                   settings: {data_folder: json(c).data_folder, pages_url: json(c).pages_url}}};
   }
   if (u === "/api/applications" && c.method === "GET") {
     if (state.needsSetup) return {status: 409, body: {error: "setup required", code: "setup_required"}};
@@ -177,6 +184,7 @@ function respond(c) {
   assert.ok(!notice.hidden && byText(notice, "button", "Set up the tracker"));
   let dlg = top(doc);
   assert.ok(dlg && dlg.classList.contains("tr-firstrun"));
+  assert.strictEqual(dlg.querySelector("h2").textContent, "Welcome: set up the tracker");
   assert.strictEqual(doc.getElementById("tr-fr-folder").value, DEFAULT_FOLDER);       // default shown
   assert.strictEqual(doc.getElementById("tr-fr-pages").value, PAGES);                // to confirm
   assert.ok(dlg.textContent.includes("Suggested: " + DEFAULT_FOLDER));
@@ -194,7 +202,7 @@ function respond(c) {
   byText(dlg, "button", "Save and continue").click();
   await settle(20);
   assert.strictEqual(state.posts, 1);
-  assert.match(dlg.textContent, /must start with https/);
+  assert.match(dlg.textContent, /Use a plain https:\/\/ address/);
   doc.getElementById("tr-fr-pages").value = "https://nguyendangdrexel.github.io/semi-jobs";
   byText(dlg, "button", "Save and continue").click();
   await settle(80);
@@ -208,6 +216,7 @@ function respond(c) {
   assert.ok(dlg.querySelectorAll(".tr-tour-list li").length >= 5);
   byText(dlg, "button", "Got it").click();
   assert.strictEqual(dialogs(doc).length, 0);
+  assert.ok(!doc.querySelector(".tr-toasts").textContent.includes("Reload the page"));   // address kept
   tokenRule(calls);
   console.log("OK");
   process.exit(0);
@@ -325,10 +334,13 @@ function respond(c) {
   assert.match(doc.getElementById("tr-set-folder-msg").textContent, /too long for Windows there \(3 of them/);
   state.refuse = null;
   doc.getElementById("tr-set-folder").value = "D:\\Jobs";
+  doc.getElementById("tr-set-save-folder").focus();
   byText(sec, "button", "Save folder").click();
   await settle(20);
   byText(top(doc), "button", "Use this folder").click();
   await settle(80);
+  assert.strictEqual(doc.activeElement, doc.getElementById("tr-set-save-folder"));
+  assert.ok(doc.activeElement.isConnected);
   assert.deepStrictEqual(json(sent(calls, "PUT", "/api/settings").pop()), {data_folder: "D:\\Jobs"});
   assert.match(doc.getElementById("tr-set-folder-msg").textContent, /now uses D:\\Jobs/);
 
@@ -341,18 +353,23 @@ function respond(c) {
   assert.strictEqual(puts(), n);
   assert.match(doc.getElementById("tr-set-st-msg").textContent, /Keep "Applied"/);
   doc.getElementById("tr-set-statuses").value = "Saved\nApplied\nPhone screen\nInterview\nRejected";
+  doc.getElementById("tr-set-save-statuses").focus();
   byText(sec, "button", "Save statuses").click();
   await settle(40);
+  assert.strictEqual(doc.activeElement, doc.getElementById("tr-set-save-statuses"));
   assert.deepStrictEqual(json(sent(calls, "PUT", "/api/settings").pop()),
                          {statuses: ["Saved", "Applied", "Phone screen", "Interview", "Rejected"]});
   assert.ok(doc.getElementById("tr-f-status").options.some((o) => o.value === "Phone screen"));
   doc.getElementById("tr-set-stale").value = "14";
-  byText(sec, "button", "Save").click();
+  doc.getElementById("tr-set-save-stale").focus();
+  byText(sec, "button", "Save days").click();
   await settle(40);
+  assert.strictEqual(doc.activeElement, doc.getElementById("tr-set-save-stale"));      // focus kept
+  assert.ok(doc.activeElement.isConnected);
   assert.deepStrictEqual(json(sent(calls, "PUT", "/api/settings").pop()), {stale_days: 14});
   n = puts();
   doc.getElementById("tr-set-stale").value = "2.5";
-  byText(sec, "button", "Save").click();
+  byText(sec, "button", "Save days").click();
   await settle(20);
   assert.strictEqual(puts(), n);
 
@@ -398,6 +415,11 @@ function respond(c) {
   assert.ok(sec.textContent.includes("Applied 2026-12-21 · Cerebras · Thermal <b>Engineer</b>"));
   assert.ok(!allElements(sec).some((e) => e.localName === "b"));
   assert.ok(!calls.some((c) => c.url === "/api/marks/import"), "nothing saved before the click");
+  // which ids are skipped or unknown, not only how many
+  assert.ok(sec.textContent.includes("Already tracked, left as they are (1)"));
+  assert.ok(sec.textContent.includes("Micron:1 (already tracked (Applied))"));
+  assert.ok(sec.textContent.includes("Unknown, not imported (1)"));
+  assert.ok(sec.querySelectorAll(".tr-id-list li").some((li) => li.textContent === "Gone:9"));
   byText(sec, "button", "Import 2 applications").click();
   await settle(80);
   assert.deepStrictEqual(json(sent(calls, "POST", "/api/marks/import")[0]), MARKS);
@@ -697,3 +719,92 @@ function respond(c) {
 @needs_node
 def test_status_change_keeps_rows_and_focus_and_interview_is_one_call(tmp_path):
     assert _run_node(tmp_path, PAGING, TOKEN).strip().endswith("OK")
+
+
+# ---------------------------------------------------------------- an unusable data folder
+
+FIX_FOLDER = SERVER_JS + r"""
+const state = {broken: true};
+function respond(c) {
+  const u = c.url;
+  if (u === "data/jobs.json") return {body: JOBS};
+  if (u === "data/status.json") return {body: STATUS};
+  if (u === "/api/setup-state") {
+    return {body: {configured: !state.broken, needs_setup: state.broken,
+                   setup_error: state.broken ? "the folder D:\\Jobs does not exist" : null,
+                   data_folder: "D:\\Jobs", default_data_folder: DEFAULT_FOLDER, pages_url: PAGES}};
+  }
+  if (u === "/api/settings" && c.method === "POST") {
+    state.broken = false;
+    return {body: {configured: true, setup_error: null, settings: {data_folder: json(c).data_folder,
+                                                                   pages_url: json(c).pages_url}}};
+  }
+  if (u === "/api/applications") return {body: {applications: [], counts: {}, statuses: STATUSES, jobs_loaded: true}};
+  if (u === "/api/attention") return {body: {items: []}};
+  return {status: 500, text: "Internal Server Error"};
+}
+(async () => {
+  const {doc, calls} = await start({respond});
+  const notice = doc.querySelector(".tr-setup");
+  assert.ok(byText(notice, "button", "Fix the data folder") && !byText(notice, "button", "Set up the tracker"));
+  let dlg = top(doc);
+  assert.strictEqual(dlg.querySelector("h2").textContent, "Fix the data folder");
+  assert.ok(!dlg.textContent.includes("Welcome"));
+  assert.ok(dlg.textContent.includes("the folder D:\\Jobs does not exist"));
+  assert.strictEqual(doc.getElementById("tr-fr-folder").value, "D:\\Jobs");
+  doc.getElementById("tr-fr-folder").value = "E:\\Jobs";
+  doc.getElementById("tr-fr-pages").value = "https://other.example/jobs";              // corrected
+  byText(dlg, "button", "Use this folder").click();
+  await settle(80);
+  assert.deepStrictEqual(json(sent(calls, "POST", "/api/settings")[0]),
+                         {data_folder: "E:\\Jobs", pages_url: "https://other.example/jobs/"});
+  assert.strictEqual(dialogs(doc).length, 0);                                          // no tour after a fix
+  assert.ok(notice.hidden);
+  assert.ok(doc.querySelector(".tr-toasts").textContent.includes("Reload the page to load from the new address"));
+  tokenRule(calls);
+  console.log("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@needs_node
+def test_an_unusable_data_folder_is_fixed_without_the_welcome_or_the_tour(tmp_path):
+    assert _run_node(tmp_path, FIX_FOLDER, TOKEN).strip().endswith("OK")
+
+
+# ---------------------------------------------------------------- opening at #tracker/settings
+
+LATE_STATE = SERVER_JS + r"""
+function respond(c) {
+  const u = c.url;
+  if (u === "data/jobs.json") return {body: JOBS};
+  if (u === "data/status.json") return {body: STATUS};
+  if (u === "/api/setup-state") {
+    // answers after /api/settings: the Load button must still end up enabled
+    return new Promise((r) => setTimeout(() => r({body: {configured: true, needs_setup: false,
+                                                         pages_url: PAGES}}), 60));
+  }
+  if (u === "/api/settings") {
+    return {body: {configured: true, settings: {data_folder: DEFAULT_FOLDER, pages_url: PAGES, statuses: STATUSES,
+                                                stale_days: 21, cv_names: {}},
+                   jobs_loaded: true, jobs_count: 4, closed_count: 0, jobs_dir: "x", index_mode: "fts5"}};
+  }
+  if (u === "/api/applications") return {body: {applications: [], counts: {}, statuses: STATUSES, jobs_loaded: true}};
+  if (u === "/api/attention") return {body: {items: []}};
+  return {status: 500, text: "Internal Server Error"};
+}
+(async () => {
+  const {doc} = await start({respond, hash: "#tracker/settings"});
+  await settle(100);
+  assert.ok(!doc.getElementById("tr-settings").hidden);
+  assert.strictEqual(doc.getElementById("tr-set-load").disabled, false);
+  console.log("OK");
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@needs_node
+def test_load_from_published_site_is_enabled_when_opening_at_settings(tmp_path):
+    assert _run_node(tmp_path, LATE_STATE, TOKEN).strip().endswith("OK")
