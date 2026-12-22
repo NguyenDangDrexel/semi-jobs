@@ -1433,14 +1433,19 @@ class Tracker:
         same = old is not None and os.path.normcase(str(old)) == os.path.normcase(str(folder))
         if same:
             return
-        sources = list(dict.fromkeys(p for p in (old, folder) if p is not None and p.is_dir()))
         try:
+            sources = list(dict.fromkeys(p for p in (old, folder)
+                                         if p is not None and p.is_dir()))
             storage.check_move_target(folder, sources)
         except storage.PathsTooLong as e:
             raise ApiError(400, str(e), code="paths_too_long", count=e.count,
                            longest=e.longest[1]) from None
         except storage.DataFolderError as e:
-            raise ApiError(400, str(e), code="invalid") from None
+            raise ApiError(400, f"cannot check the data folder names, so the folder was "
+                                f"not changed: {e}", code="invalid") from None
+        except OSError as e:            # e.g. access denied: refuse, never a 500
+            raise ApiError(400, f"cannot check the data folder names, so the folder was "
+                                f"not changed: {e}", code="invalid") from None
 
     def put_settings(self, data: dict) -> dict:
         """Validate, check the data folder is usable, save, reopen. 400 on any bad value."""

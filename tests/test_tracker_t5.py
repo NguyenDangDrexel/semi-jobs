@@ -11,6 +11,8 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -238,6 +240,26 @@ def test_an_unreadable_folder_fails_the_check(tmp_path, monkeypatch):
         storage.relative_paths(root)
 
 
+def _deny_is_dir(monkeypatch, target: Path) -> None:
+    real = Path.is_dir
+
+    def is_dir(self, *a, **kw):
+        if os.path.normcase(str(self)) == os.path.normcase(str(target)):
+            raise PermissionError(13, "Access is denied", str(self))
+        return real(self, *a, **kw)
+    monkeypatch.setattr(Path, "is_dir", is_dir)
+
+
+def test_an_unreadable_top_level_folder_fails_the_check(tmp_path, monkeypatch):
+    root = tmp_path / "data"
+    _touch(root / "applications" / "a" / "x.pdf")
+    _deny_is_dir(monkeypatch, root / "applications")
+    with pytest.raises(storage.DataFolderError, match="could not read"):
+        storage.relative_paths(root)
+    with pytest.raises(storage.DataFolderError):
+        storage.check_move_target(tmp_path / "new", [root])
+
+
 # ---------------------------------------------------------------- API move check
 
 def _long_target(tmp_path: Path) -> Path | None:
@@ -300,6 +322,24 @@ def test_settings_check_a_folder_that_was_already_moved_by_hand(make_client, env
     assert Path(saved_settings(env)["data_folder"]) == new.resolve()
 
 
+@pytest.mark.parametrize("deny", ["old_root", "old_applications"])
+def test_settings_refuse_when_the_names_cannot_be_checked(client, env, tmp_path, monkeypatch,
+                                                          deny):
+    create(client)
+    new = tmp_path / "Elsewhere" / "JobApplications"
+    new.parent.mkdir()
+    before = (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8")
+    _deny_is_dir(monkeypatch, env.data.resolve() if deny == "old_root"
+                 else env.data.resolve() / "applications")
+    r = client.put("/api/settings", json={"data_folder": str(new)})
+    monkeypatch.undo()
+    assert r.status_code == 400, r.text
+    assert r.json()["code"] == "invalid" and "not changed" in r.json()["error"]
+    assert (env.home / st.SETTINGS_FILE).read_text(encoding="utf-8") == before
+    assert not new.exists()
+    assert len(client.get("/api/applications").json()["applications"]) == 1
+
+
 def test_settings_without_a_folder_change_skip_the_check(client, env, monkeypatch):
     create(client)
     calls = []
@@ -357,14 +397,24 @@ def test_line_endings_attributes():
     git = shutil.which("git")
     if git is None:
         pytest.skip("no git")
+    inside = subprocess.run([git, "rev-parse", "--is-inside-work-tree"], cwd=REPO,
+                            capture_output=True, text=True)
+    if inside.returncode != 0 or inside.stdout.strip() != "true":
+        pytest.skip("not a git checkout")
     r = subprocess.run([git, "check-attr", "eol", "--", BAT.name, COMMAND.name], cwd=REPO,
                        capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        pytest.skip("git check-attr gave no answer")
     assert f"{BAT.name}: eol: crlf" in r.stdout and f"{COMMAND.name}: eol: lf" in r.stdout
 
 
 def test_command_file_is_lf_bash_and_parses():
     raw = COMMAND.read_bytes()
     assert b"\r" not in raw and raw.startswith(b"#!/bin/bash\n")
+    if os.name == "nt":
+        # "bash" on Windows may be the WSL launcher with no distro installed;
+        # the syntax check runs on Linux/macOS (CI).
+        return
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("no bash")
@@ -383,17 +433,37 @@ def test_bat_reports_missing_requirements_and_waits(tmp_path):
                    check=True, timeout=120)
     scripts = folder / ".venv" / "Scripts"
     envv = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    r = subprocess.run(["cmd", "/c", str(folder / BAT.name)], input="\n", capture_output=True,
-                       text=True, timeout=120, env=envv, cwd=str(tmp_path))
-    if "requirements are missing" not in r.stdout:
-        probe = subprocess.run([str(scripts / "python.exe"), "-c", "import fastapi"],
-                               capture_output=True, env=envv)
-        if probe.returncode == 0:
-            pytest.skip("the base Python has the tracker requirements installed")
-    assert r.returncode == 1, r.stdout + r.stderr
-    assert "requirements are missing" in r.stdout
-    assert "pip install -r requirements.txt -r requirements-tracker.txt" in r.stdout
-    assert "Press any key" in r.stdout              # pause kept the window open
+    probe = subprocess.run([str(scripts / "python.exe"), "-c", "import fastapi"],
+                           capture_output=True, env=envv)
+    if probe.returncode == 0:
+        pytest.skip("the base Python has the tracker requirements installed")
+    proc = subprocess.Popen(["cmd", "/c", str(folder / BAT.name)], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=envv,
+                            cwd=str(tmp_path))
+    chunks: list[bytes] = []
+    reader = threading.Thread(target=lambda: chunks.extend(iter(proc.stdout.readline, b"")),
+                              daemon=True)
+    reader.start()
+    try:
+        deadline = time.monotonic() + 90
+        while b"requirements are missing" not in b"".join(chunks):
+            assert proc.poll() is None, b"".join(chunks).decode(errors="replace")
+            assert time.monotonic() < deadline, "no requirements message"
+            time.sleep(0.1)
+        time.sleep(1.5)
+        # Still running with stdin open and nothing typed: the window waits
+        # (pause), whatever language its prompt is in.
+        assert proc.poll() is None, "the launcher did not wait for a key"
+        proc.stdin.write(b"\r\n")
+        proc.stdin.close()
+        assert proc.wait(timeout=30) == 1
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=30)
+    reader.join(timeout=10)
+    out = b"".join(chunks).decode(errors="replace")
+    assert "pip install -r requirements.txt -r requirements-tracker.txt" in out
 
 
 # ---------------------------------------------------------------- README

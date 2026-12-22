@@ -296,6 +296,15 @@ def _entry_is_link(entry: os.DirEntry) -> bool:
     return bool(tag) and tag == 0xA0000003                  # IO_REPARSE_TAG_MOUNT_POINT
 
 
+def _is_dir_or_raise(path: Path) -> bool:
+    """path.is_dir(), but an error other than "not there" (e.g. access denied)
+    raises DataFolderError instead of escaping or reading as "no folder"."""
+    try:
+        return path.is_dir()
+    except OSError as e:
+        raise DataFolderError(f"could not read {path}: {e}") from None
+
+
 def relative_paths(root: str | os.PathLike) -> list[str]:
     """Every folder and file under root's applications/, trash/ and backups/,
     as paths relative to root. Links and junctions are listed, not followed.
@@ -305,7 +314,7 @@ def relative_paths(root: str | os.PathLike) -> list[str]:
     """
     root = Path(root)
     out: list[str] = []
-    stack = [Path(d) for d in MOVE_CHECK_DIRS if (root / d).is_dir()]
+    stack = [Path(d) for d in MOVE_CHECK_DIRS if _is_dir_or_raise(root / d)]
     while stack:
         rel_dir = stack.pop()
         try:
