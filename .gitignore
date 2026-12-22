@@ -4,3 +4,7 @@ __pycache__/
 .pytest_cache/
 *.log
 logs/
+# Application tracker: personal data must never enter this public repo
+JobApplications/
+apptracker-data/
+*.tracker-backup.zip
