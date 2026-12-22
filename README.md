@@ -521,12 +521,16 @@ launcher or `python -m apptracker`.
   `include_cv`): searching CVs is T6, to be asked about first. There is no
   JD-CV keyword match (dropped 2026-12-22).
 - **Job descriptions** (scraper/jd.py) are stored as Markdown meant for text
-  display or a renderer with HTML off. All JD text is backslash-escaped
-  (`\ ` [ ] < ~ |`, entities, `*`, `_`), links only for http(s)/mailto
-  targets, no images; code is kept as code only when it holds no `<`, `[`
-  or `]` and is not in a table cell. A conservative check that does not trust
-  fences or code spans falls back to escaped plain text, so even a renderer
-  with HTML on gets no live HTML. Search indexes the JD without the escapes.
+  display or a renderer with HTML off. The text is normalised first, then
+  escaped: backslashes, backticks, square brackets, "<", tildes, pipes,
+  entities, asterisks and underscores all get a backslash. Links are kept
+  only for http(s) and mailto targets, and there are no images. Code stays
+  code only when it holds no "<" or square brackets and is not in a table
+  cell. A conservative check that does not trust fences or code spans falls
+  back to escaped plain text, so even a CommonMark renderer with HTML on
+  gets no live HTML. Very deep or costly markup also becomes plain text, and
+  markup the parser rejects gives the paste box rather than half a
+  description. Search indexes the JD without the escapes.
 - **Unexpected errors** (e.g. a file OneDrive holds) are logged with their
   traceback in the tracker's terminal; the page gets a generic JSON 500
   (`code: internal`) with the usual security headers, never the exception

@@ -10,5 +10,5 @@ Modules:
 - settings:  JSON settings in the user data dir
 - attention: pure logic (Needs attention, posting closed, repost hints,
              marks import planning, CSV rows, .ics text)
-- cvtext:    CV text extraction and the JD-CV keyword match
+- cvtext:    CV text extraction for the search index (no JD-CV keyword match)
 """

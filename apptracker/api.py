@@ -390,10 +390,7 @@ class Part:
 
 def parse_multipart(body: bytes, content_type: str) -> tuple[dict[str, str], list[Part]]:
     """Parse a multipart/form-data body that is already in memory."""
-    try:
-        from python_multipart.multipart import MultipartParser, parse_options_header
-    except ImportError:                     # python-multipart < 0.0.13 named it `multipart`
-        from multipart.multipart import MultipartParser, parse_options_header
+    from python_multipart.multipart import MultipartParser, parse_options_header
 
     ctype, params = parse_options_header(content_type or "")
     if ctype.lower() != b"multipart/form-data":

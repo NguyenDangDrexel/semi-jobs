@@ -34,7 +34,9 @@ interprets HTML. How it is made (tests/test_jd.py checks each point):
 1. Removed with their content: script, style, iframe, frame, object, embed,
    applet, noscript, template, form controls, svg, math, media, link/meta/base.
    Every attribute is dropped except a link's href.
-2. All text from the JD is escaped: \ ` [ ] < ~ | become \\ \` \[ \] \< \~ \|,
+2. All text from the JD is first NFC-normalised (control characters out),
+   then escaped, never the other way round (NFC turns U+1FEF into "`" and
+   U+037E into ";"): \ ` [ ] < ~ | become \\ \` \[ \] \< \~ \|,
    an "&" that starts an entity ("&lt;", "&#60;") becomes \&, * and _ are
    escaped, and a "!" right before a link becomes \! (so it is no image).
    JD text can therefore never form an HTML tag, comment, autolink,
@@ -55,13 +57,16 @@ interprets HTML. How it is made (tests/test_jd.py checks each point):
    to follow fences, lists, quotes or code: any "<" + letter, "/", "!" or "?"
    that is not backslash-escaped, any image syntax "![", any reference
    definition "]:" and any link "](" whose target fails safe_href() makes it
-   unsafe, wherever it is. An unsafe result, a converter error, or nesting
-   deeper than MAX_SCAN_DEPTH falls back to plain_markdown(): the JD's text
-   with every special character escaped (formatting lost; e.g. a list item
-   that starts with a <pre> may come out that way).
-With 5, the output also holds no live HTML for a renderer with HTML enabled
-(checked with markdown-it-py when it is installed). For plain-text display or
-search use unescape_markdown(md).
+   unsafe, wherever it is. An unsafe result, a converter error, or a tree
+   deeper than MAX_TREE_DEPTH or costlier than MAX_TREE_COST (counted while
+   bs4 builds it, see _GuardedSoup) falls back to plain_markdown(): the JD's
+   text with every special character escaped (formatting lost; e.g. a list
+   item that starts with a <pre> may come out that way). Markup the HTML
+   parser rejects raises: a partial description is never returned.
+With 5, the output also holds no live HTML for a CommonMark renderer with
+HTML enabled (markdown-it and similar; checked with markdown-it-py when it is
+installed). Python-Markdown is not CommonMark and is not covered. For
+plain-text display or search use unescape_markdown(md).
 """
 from __future__ import annotations
 
@@ -74,7 +79,7 @@ from typing import Any
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, NavigableString, Tag
 from markdownify import MarkdownConverter
 
 from scraper.http import HttpClient, HttpError
@@ -94,7 +99,8 @@ _DROP_TAGS = ("script", "style", "iframe", "frame", "frameset", "object", "embed
               "link", "meta", "base", "svg", "math", "canvas", "audio", "video", "source",
               "track", "head", "title")
 MAX_DEPTH = 40                 # deeper markup is flattened to text (converter recursion)
-MAX_SCAN_DEPTH = 2000          # deeper (by a cheap tag scan): straight to plain text
+MAX_TREE_DEPTH = 2000          # deeper tree (counted while bs4 builds it): plain text
+MAX_TREE_COST = 20_000_000     # sum of the depth over all nodes (bs4's work): same
 MAX_HTML_CHARS = 1_000_000     # real JDs are < 100 kB
 MAX_HREF = 2000
 _SAFE_HREF_RE = re.compile(r"^(?:https?://|mailto:)[^\s\x00-\x1f\x7f-\x9f()<>\[\]\\\"'`]+$",
@@ -109,7 +115,6 @@ _IMAGE_RE = re.compile(_UNESC + r"!\[")
 _BANG_LINK_RE = re.compile(r"(?<!\\)((?:\\\\)*)!\[")   # "Wow!" + "[link](...)"
 _REF_DEF_RE = re.compile(_UNESC + r"\]:")
 _LINK_TARGET_RE = re.compile(_UNESC + r"\]\(([^\s)]*)(.?)")
-_TAG_SCAN_RE = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9:-]*)[^>]*?(/?)>")
 _VOID_TAGS = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
                         "meta", "param", "source", "track", "wbr", "frame", "keygen"})
 _CODE_TAGS = ("pre", "code", "kbd", "samp")
@@ -218,7 +223,7 @@ def safe_href(href: Any) -> str | None:
     kept)."""
     if not isinstance(href, str):
         return None
-    href = href.strip()
+    href = unicodedata.normalize("NFC", href).strip()
     if not href or len(href) > MAX_HREF or not _SAFE_HREF_RE.match(href):
         return None
     try:
@@ -254,6 +259,11 @@ def sanitize_soup(soup: BeautifulSoup) -> BeautifulSoup:
     for img in soup.find_all("img"):
         alt = img.get("alt")
         img.replace_with(alt.strip() if isinstance(alt, str) else "")   # alt text only, escaped later
+    for node in list(soup.find_all(string=True)):
+        if type(node) is NavigableString:          # not comments, doctypes, CDATA
+            clean = _clean_text(node)              # NFC before escaping
+            if clean != node:
+                node.replace_with(clean)
     for code in soup.find_all(_CODE_TAGS):
         if code.parent is None:
             continue                       # inside code demoted already
@@ -315,19 +325,29 @@ def _flatten_deep(soup: BeautifulSoup, max_depth: int) -> None:
         tag.append(text)
 
 
-def tag_depth(raw_html: str) -> int:
-    """Upper bound of the element nesting depth, from one pass over the tags
-    (an unclosed tag counts as open, as html.parser builds it)."""
-    depth = deepest = 0
-    for m in _TAG_SCAN_RE.finditer(raw_html):
-        if m.group(2).lower() in _VOID_TAGS or m.group(3):
-            continue
-        if m.group(1):
-            depth = max(0, depth - 1)
-        else:
-            depth += 1
-            deepest = max(deepest, depth)
-    return deepest
+class _TreeTooBig(Exception):
+    """The markup would build too deep or too costly a tree (see _GuardedSoup)."""
+
+
+class _GuardedSoup(BeautifulSoup):
+    """BeautifulSoup that stops building a tree deeper than MAX_TREE_DEPTH or
+    costlier than MAX_TREE_COST. bs4 walks up the open elements for every
+    node it adds (_linkage_fixer), so deep markup with many nodes is
+    quadratic; counting on bs4's own stack is exact for any markup and any
+    html.parser version, unlike a pre-scan of the HTML (comments, raw text,
+    quoted ">" and stray end tags all make a scan miscount)."""
+
+    def pushTag(self, tag):                                   # noqa: N802 (bs4 name)
+        super().pushTag(tag)
+        if len(self.tagStack) > MAX_TREE_DEPTH + 1:           # + the soup itself
+            raise _TreeTooBig(f"nesting deeper than {MAX_TREE_DEPTH}")
+
+    def object_was_parsed(self, *args, **kwargs):
+        cost = self.__dict__.get("_tree_cost", 0) + len(self.tagStack)   # no Tag.__getattr__
+        self.__dict__["_tree_cost"] = cost
+        if cost > MAX_TREE_COST:
+            raise _TreeTooBig("markup too costly to convert")
+        return super().object_was_parsed(*args, **kwargs)
 
 
 class _Converter(MarkdownConverter):
@@ -369,25 +389,26 @@ class _Converter(MarkdownConverter):
 
 
 def html_to_markdown(raw_html: str) -> str:
-    """Untrusted HTML -> safe Markdown (how: see the module docstring)."""
+    """Untrusted HTML -> safe Markdown (how: see the module docstring).
+    Raises (fetch_description: JDFetchError) when the markup can't be parsed:
+    a partial description is a failure, the user gets the paste box."""
     if not raw_html or not str(raw_html).strip():
         return ""
     raw = str(raw_html)[:MAX_HTML_CHARS]
-    if tag_depth(raw) <= MAX_SCAN_DEPTH:
-        try:
-            with warnings.catch_warnings():       # "looks like a URL/filename" notes
-                warnings.simplefilter("ignore")
-                soup = BeautifulSoup(raw, "html.parser")
-            sanitize_soup(soup)
-            md = finish_markdown(_Converter(heading_style="ATX", bullets="-", autolinks=False,
-                                            escape_misc=False, sub_symbol="", sup_symbol="",
-                                            strip=None).convert_soup(soup))
-            md = _BANG_LINK_RE.sub(r"\1\\![", md)   # text "[" is escaped: this "[" is a link
-            if not unsafe_markdown(md):
-                return md
-        except Exception:                 # RecursionError, odd markup: fall back below
-            pass
-    return plain_markdown(html_text(raw))
+    try:
+        with warnings.catch_warnings():           # "looks like a URL/filename" notes
+            warnings.simplefilter("ignore")
+            soup = _GuardedSoup(raw, "html.parser")
+        sanitize_soup(soup)
+        md = finish_markdown(_Converter(heading_style="ATX", bullets="-", autolinks=False,
+                                        escape_misc=False, sub_symbol="", sup_symbol="",
+                                        strip=None).convert_soup(soup))
+        md = _BANG_LINK_RE.sub(r"\1\\![", md)       # text "[" is escaped: this "[" is a link
+        if not unsafe_markdown(md):
+            return md
+    except Exception:          # _TreeTooBig, RecursionError, rejected markup: fall back
+        pass
+    return plain_markdown(html_text(raw))   # raises if the parser rejects the markup
 
 
 _BLOCKS = frozenset({"p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table",
@@ -428,11 +449,8 @@ def html_text(raw_html: str) -> str:
     """The text of untrusted HTML without building a tree (linear; for the
     fallback): dropped elements skipped, a line break around block elements."""
     collector = _TextCollector()
-    try:
-        collector.feed(str(raw_html))
-        collector.close()
-    except Exception:
-        pass
+    collector.feed(str(raw_html))         # parser errors propagate: never a partial text
+    collector.close()
     text = "".join(collector.parts)
     return "\n".join(re.sub(r"[ \t\f\v]+", " ", line).strip() for line in text.split("\n"))
 
@@ -446,8 +464,9 @@ def plain_markdown(text: str) -> str:
 
 
 def finish_markdown(md: str) -> str:
-    """Control chars out; tidy whitespace."""
-    md = _clean_text(md).replace("\u00a0", " ").replace("\r\n", "\n").replace("\r", "\n")
+    """Control chars out; tidy whitespace. No Unicode normalisation here: it
+    would run after escaping (U+1FEF -> "`", U+037E -> ";")."""
+    md = _clean_text(md, nfc=False).replace("\u00a0", " ").replace("\r\n", "\n").replace("\r", "\n")
     lines = [line.rstrip() for line in md.split("\n")]
     md = _BLANKS_RE.sub("\n\n", "\n".join(lines)).strip()
     return md + "\n" if md else ""
@@ -475,10 +494,11 @@ def plain_to_html(text: str) -> str:
     return "".join("<p>" + htmlmod.escape(p).replace("\n", "<br>") + "</p>" for p in paras)
 
 
-def _clean_text(text: str) -> str:
-    """Lone surrogates and control characters out (LESSONS: sanitize feed text)."""
+def _clean_text(text: str, nfc: bool = True) -> str:
+    """Lone surrogates and control characters out, NFC (LESSONS: sanitize feed
+    text). Run it on text BEFORE it is escaped."""
     text = str(text).encode("utf-8", "replace").decode("utf-8", "replace")
-    return _CTRL_RE.sub("", unicodedata.normalize("NFC", text))
+    return _CTRL_RE.sub("", unicodedata.normalize("NFC", text) if nfc else text)
 
 
 # ---------------------------------------------------------------- platforms

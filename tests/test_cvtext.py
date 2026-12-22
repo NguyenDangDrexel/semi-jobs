@@ -191,7 +191,7 @@ def test_pdf_content_bomb_is_refused_quickly(tmp_path):
     start = time.monotonic()
     text, note = cvtext.extract_text(path)
     assert text is None and "too complex" in note
-    assert time.monotonic() - start < 10
+    assert time.monotonic() - start < 30          # generous: catches a hang, not slow CI
 
 
 def test_pdf_total_content_budget(tmp_path, monkeypatch):

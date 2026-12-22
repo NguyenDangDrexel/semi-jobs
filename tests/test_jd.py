@@ -648,23 +648,103 @@ def test_unescape_markdown_removes_the_new_escapes():
     assert jd.unescape_markdown(md) == "~~~ a | b Wow![x](https://ok.example)\n"
 
 
+# Generous bounds: they catch quadratic blow-ups (minutes), not slow CI runners.
+SLOW = 20.0
+
+
 @pytest.mark.parametrize("raw", [
     "<div>" * 200_000,                                     # 1 MB, never closed
     "<div>" * 100_000 + "</div>" * 100_000,
-    ("<div>" * 1999 + "x" + "</div>" * 1999) * 50,          # just under MAX_SCAN_DEPTH
+    ("<div>" * 1999 + "x" + "</div>" * 1999) * 50,          # just under MAX_TREE_DEPTH
+    # A pre-scan of the HTML under-counted these (round 4); the guard counts
+    # bs4's own stack, so they fall back to plain text quickly.
+    "<div>x<!--</div>-->" * 52_600,                        # 1 MB
+    "<div>x</x>" * 100_000,                                # stray end tags
+    "<div>x<script></div></script>" * 35_000,
+    '<div title="></b>">x' * 50_000,                       # ">" in a quoted value
+    "<div>" * 1999 + "x<!---->" * 100_000,                 # many nodes under deep nesting
 ])
-def test_deep_nesting_is_linear(raw):
+def test_deep_or_costly_markup_is_bounded(raw):
     import time
     start = time.perf_counter()
     md = jd.html_to_markdown(raw)
-    assert time.perf_counter() - start < 2.5
+    assert time.perf_counter() - start < SLOW
     assert not jd.unsafe_markdown(md)
 
 
-def test_tag_depth():
-    assert jd.tag_depth("<p>a</p><p>b</p>") == 1
-    assert jd.tag_depth("<div><div><br><img src=x></div>") == 2     # void tags don't nest
-    assert jd.tag_depth("<b>" * 10) == 10                          # unclosed counts as open
+def test_no_quadratic_step_before_the_parser(monkeypatch):
+    """BLOCKING (round 4): a regex pre-scan took 35 s on "<a"*50_000. Nothing
+    of jd's own may be slow on 1 MB of unclosed tags (html.parser itself is
+    quadratic on this in Python 3.12.1, so it is stubbed out here)."""
+    import time
+    def no_parse(*a, **k):
+        raise jd._TreeTooBig("stub")
+    monkeypatch.setattr(jd, "_GuardedSoup", no_parse)
+    monkeypatch.setattr(jd, "html_text", lambda raw: "text")
+    start = time.perf_counter()
+    assert jd.html_to_markdown("<a" * 500_000) == "text\n"
+    assert time.perf_counter() - start < SLOW
+
+
+@pytest.mark.parametrize("limit", ["MAX_TREE_DEPTH", "MAX_TREE_COST"])
+def test_tree_guard_falls_back_to_plain_text(monkeypatch, limit):
+    raw = "<div><div><p><b>bold</b> [x]</p></div></div>"
+    assert jd.html_to_markdown(raw) == "**bold** \\[x\\]\n"
+    monkeypatch.setattr(jd, limit, 2)
+    assert jd.html_to_markdown(raw) == "bold \\[x\\]\n"     # formatting lost, still escaped
+
+
+def test_guarded_soup_counts_bs4s_stack():
+    with pytest.raises(jd._TreeTooBig):
+        jd._GuardedSoup("<b>" * (jd.MAX_TREE_DEPTH + 1), "html.parser")
+    jd._GuardedSoup("<b>" * jd.MAX_TREE_DEPTH, "html.parser")       # the limit itself is fine
+
+
+@pytest.mark.parametrize("raw,expected", [
+    # NFC turns U+1FEF into "`": it must happen before the fence is chosen
+    ("<pre>a\n&#x1FEF;&#x1FEF;&#x1FEF;&#x1FEF;\n&amp;lt;img src=x onerror=alert(1)&amp;gt; "
+     "*em* _u_</pre><p>after</p>",
+     "~~~~~\na\n````\n&lt;img src=x onerror=alert(1)&gt; *em* _u_\n~~~~~\n\nafter\n"),
+    # ... and U+037E into ";": "&lt" + U+037E must come out as an escaped entity
+    ("<p>&amp;lt&#x37E;img src=x onerror=alert(1)&amp;gt&#x37E;</p>",
+     "\\&lt;img src=x onerror=alert(1)\\&gt;\n"),
+    ("<p>&#x1FEF;x&#x1FEF; &#x1FEF;&#x1FEF;&#x1FEF;</p>", "\\`x\\` \\`\\`\\`\n"),
+    ('<p><a href="https://e.example/&#x1FEF;x">l</a></p>', "l\n"),   # href: NFC, then checked
+])
+def test_text_is_normalised_before_it_is_escaped(raw, expected):
+    md = jd.html_to_markdown(raw)
+    assert md == expected and not jd.unsafe_markdown(md)
+
+
+def test_a_parser_failure_is_an_error_not_a_partial_text(monkeypatch):
+    """LESSONS: a partial result is a failure. If bs4 rejects the markup and
+    the fallback parser fails midway, html_to_markdown raises, so the user
+    gets the paste box (JDFetchError), never half a description."""
+    def rejected(*a, **k):
+        raise ValueError("bs4 rejected the markup")
+    monkeypatch.setattr(jd, "_GuardedSoup", rejected)
+    real = jd._TextCollector.handle_starttag
+    def fail_at_h2(self, tag, attrs):
+        if tag == "h2":
+            raise AssertionError("parser gave up")
+        return real(self, tag, attrs)
+    monkeypatch.setattr(jd._TextCollector, "handle_starttag", fail_at_h2)
+    raw = "<p>Intro</p><p>Note here</p><h2>Requirements</h2><ul><li>PhD</li></ul>"
+    with pytest.raises(AssertionError):
+        jd.html_to_markdown(raw)
+    with pytest.raises(jd.JDFetchError):
+        fetch(GH_JOB, {GH_URL: {"content": html.escape(raw)}})
+
+
+def test_marked_section_is_never_cut_short():
+    """Python 3.12.1's html.parser raises on "<![x]"; newer ones read it as a
+    bogus comment. Either an error or the whole text, never "Intro Note"."""
+    raw = "<p>Intro</p><p>Note <![x] here</p><h2>Requirements</h2><ul><li>PhD</li></ul>"
+    try:
+        md = jd.html_to_markdown(raw)
+    except Exception:
+        return
+    assert "PhD" in md and "Requirements" in md
 
 
 _ALLOWED_TAGS = {"p", "ul", "ol", "li", "pre", "code", "blockquote", "table", "thead", "tbody",
