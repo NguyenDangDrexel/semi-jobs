@@ -1,0 +1,30 @@
+{
+ "id": "737e2452-a69a-4e87-81ac-eae4e5029dd2",
+ "text": "Senior Process Engineer, Packaging",
+ "hostedUrl": "https://jobs.lever.co/rigetti/737e2452-a69a-4e87-81ac-eae4e5029dd2",
+ "categories": {
+  "commitment": "Full-time",
+  "department": "Fabrication",
+  "location": "Fremont, CA",
+  "team": "Fab Operations",
+  "allLocations": [
+   "Fremont, CA"
+  ]
+ },
+ "country": "US",
+ "createdAt": 1797454593428,
+ "description": "<p style=\"margin-top: 0pt; margin-bottom: 0pt;\"><span style=\"font-size: 11pt; font-family: Arial, sans-serif;\">As a Packaging Engineer, you will be working in our cutting edge fabrication facility, Fab-1, where we build superconducting quantum integrated circuits utilizing state-of-the art die packaging equipment and process. You will spend your time immersed in the hands-on fabrication and measurement of these devices. You will work in a collaborative environment with a wide range of engineers, technicians and scientists in process integration, fab production, design, and quantum engineering teams. You will also collaborate with external vendors to introduce and establish supplementary capabilities that enhance the fabrication process.</span></p>",
+ "descriptionPlain": "As a Packaging Engineer, you will be working in our cutting edge fabrication facility, Fab-1, where we build superconducting quantum integrated circuits utilizing state-of-the art die packaging equipment and process. You will spend your time immersed in the hands-on fabrication and measurement of these devices. You will work in a collaborative environment with a wide range of engineers, technicians and scientists in process integration, fab production, design, and quantum engineering teams. You will also collaborate with external vendors to introduce and establish supplementary capabilities that enhance the fabrication process.",
+ "lists": [
+  {
+   "text": "Key Responsibilities",
+   "content": "<li style=\"font-size: 11pt; font-family: Arial, sans-serif;\">\n<p style=\"line-height: 1.68; margin-top: 6pt; margin-bottom: 0pt;\"><span style=\"font-size: 11pt;\">Take ownership of assembly and packaging equipment and processes including, but not limited to: die attach, wire bonding, flip chip attach including thermocompression bonding (TCB), wafer singulation, wafer bonding and other packaging processes</span></p>\n</li>"
+  },
+  {
+   "text": "About You",
+   "content": "<li style=\"font-size: 11pt; font-family: Arial, sans-serif;\">\n<p style=\"line-height: 1.68; margin-top: 0pt; margin-bottom: 0pt;\"><span style=\"font-size: 11pt;\">At least 7+ years of hands-on experience in wide range of semiconductor/MEMS assembly and packaging tools, such as flip-chip assembly, surface mount technology (SMT), flux/solder (paste and solder balls), underfilling and cure, wire bonders, die attach, epoxy dispense and relevant metrology tools. Hands-on experience in die-prep tools, such as wafer mount, wafer singulation, and die eject and handling. Understanding die-to-wafer and wafer-to-wafer bonding processes, and challenges. Familiarity with temporary and permanent wafer bonding.</span></p>\n</li><li style=\"font-size: 11pt; font-family: Arial, sans-serif;\">\n<p style=\"line-height: 1.68; margin-top: 0pt; margin-bottom: 0pt;\"><span style=\"font-size: 11pt;\">Strong background in SPC and DOE methodologies, GR&amp;R, root-cause fixes and application of containment solutions</span></p>\n</li><li style=\"font-size: 11pt; font-family: Arial, sans-serif;\">\n<p style=\"line-height: 1.68; margin-top: 0pt; margin-bottom: 6pt;\"><span style=\"font-size: 11pt;\">Comfortable with MS Office products, JMP, Solid Works, Google Docs. Experience with Python scripting and Data analysis is a plus</span></p>\n</li>"
+  }
+ ],
+ "additional": "<div><b style=\"font-size: 16px;\">About Rigetti</b></div><div>Rigetti Computing is a pioneer in full-stack quantum computing.</div>",
+ "additionalPlain": "About Rigetti\nRigetti Computing is a pioneer in full-stack quantum computing."
+}

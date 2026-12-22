@@ -88,7 +88,12 @@ def test_build_steps_in_order(wf):
     py = step(build, "Set up Python")["with"]
     assert str(py["python-version"]) == "3.12"
     assert py["cache"] == "pip"
-    assert "requirements.txt" in step(build, "Install")["run"]
+    install = step(build, "Install")["run"]
+    assert "-r requirements.txt" in install
+    # tracker tests run in CI too, else a merged tracker would block every deploy
+    assert "-r requirements-tracker.txt" in install
+    assert set(py["cache-dependency-path"].split()) == {"requirements.txt",
+                                                        "requirements-tracker.txt"}
     assert "pytest" in step(build, "tests")["run"]
     assert step(build, "Upload")["with"]["path"] == "site"
 
