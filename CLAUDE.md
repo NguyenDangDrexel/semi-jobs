@@ -101,11 +101,17 @@ and design decisions: README.md.
   applications/, trash/, backups/ must fit `WIN_MAX_PATH` (wlen) under a new
   data folder (raises `PathsTooLong`; an unlistable folder raises too). The
   tracker never moves the data folder; README "Moving the data folder".
+  `create_layout(root)` makes root + applications/, trash/, backups/ and returns
+  what it made; `remove_created` removes those again (only while empty) on failure.
+  `DataFolderMissing`: a folder set up before is gone; `check_layout` raises it, nothing is recreated.
   tests/conftest.py points `APPTRACKER_HOME` at tmp_path for every test.
 - `apptracker/index.py` — `Index(db_path, cv_text_fn=...)`: FTS5 (LIKE
   fallback); `sync(store)` on startup, `index_one` after edits, `rebuild`.
+  `md_plain(text)` strips Markdown marks for search snippets only (line breaks kept).
 - `apptracker/settings.py` — `load/save/validate`, `default_data_folder()`,
   `main_checkout_root()` (jobs.json is read from the main checkout).
+  `data_folder_ready`: the folder the tracker set up; if it is the configured one and has gone missing, it is reported, never recreated.
+  `clean_pages_url` is the Pages URL rule (site/tracker.js `pagesUrl` and app.js `pagesBase` mirror it).
 - `apptracker/attention.py` — pure: needs_attention, posting_closed,
   repost_candidates, plan_marks_import (marks file format in its docstring),
   csv_rows, ics_text.
@@ -124,6 +130,7 @@ and design decisions: README.md.
   POST /api/applications takes `interview_at` (Interview only: one history
   entry, one write via `Store.create_from_job(interview_at=)`). PUT /api/settings with a changed data_folder runs
   `storage.check_move_target` (400 `paths_too_long`).
+  `pages_url_error` (setup-state, settings): why a stored Pages URL was ignored (then `pages_url` is ""); shown at the address field.
 - `apptracker/report.py` — `<data folder>/report.html` for the phone:
   `build_html` (pure), `generate`, `Debouncer` (1 s; flushed on stop).
 - `apptracker/__main__.py` — `python -m apptracker [--port N] [--no-browser]

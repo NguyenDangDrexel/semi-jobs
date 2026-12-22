@@ -1281,20 +1281,41 @@ const SemiJobs = (() => {
     return true;
   }
 
-  /** <origin + path>/data/<file> for an https:// Pages address, else null:
-   *  no user name or password, no backslash or space, a dotted host name. */
-  function pagesDataUrl(base, file) {
-    const raw = str(base).trim();
-    if (!raw || /[\\\s]/.test(raw) || typeof URL !== "function") return null;
-    let u;
-    try {
-      u = new URL(raw);
-    } catch (e) {
-      return null;
+  /** A published-site address cleaned exactly like apptracker/settings.py
+   *  clean_pages_url: "https://host[:port]/path/", or "" when it is empty or
+   *  not accepted (not https, a user name or password, a backslash, space or
+   *  control character, a query or fragment, a host that is not a DNS name, a
+   *  bad port, a path with other than A-Z a-z 0-9 . _ ~ % / -). */
+  function pagesBase(s) {
+    const raw = str(s).trim();
+    if (!raw || raw.length > 2000 || /[\\\s\u0000-\u001f\u007f?#]/.test(raw)) return "";
+    if (!/^https:\/\//i.test(raw)) return "";
+    const rest = raw.slice(8);
+    const slash = rest.indexOf("/");
+    const netloc = slash < 0 ? rest : rest.slice(0, slash);
+    const path = slash < 0 ? "/" : rest.slice(slash);
+    if (netloc.includes("@")) return "";
+    const m = /^([^:]*)(?::(\d*))?$/.exec(netloc);
+    if (!m) return "";
+    const host = m[1].toLowerCase().replace(/\.+$/, "");
+    const port = m[2] ? Number(m[2]) : null;
+    if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
+      return "";
     }
-    if (u.protocol !== "https:" || u.username || u.password || !/^[^.]+(\.[^.]+)+$/.test(u.hostname)) return null;
-    return u.origin + u.pathname.replace(/\/*$/, "/") + "data/" + file;
+    const last = host.slice(host.lastIndexOf(".") + 1);
+    if (/^\d+$/.test(last) || /^0x[0-9a-f]*$/.test(last)) return "";   // an IPv4 address, not a name
+    if (port !== null && !(port >= 1 && port <= 65535)) return "";
+    if (!/^\/[A-Za-z0-9._~%/-]*$/.test(path)) return "";
+    return "https://" + (port === null || port === 443 ? host : host + ":" + port)
+      + (path.endsWith("/") ? path : path + "/");
   }
+
+  /** <pages address>data/<file>, or null when pagesBase does not accept it. */
+  function pagesDataUrl(base, file) {
+    const b = pagesBase(base);
+    return b ? b + "data/" + file : null;
+  }
+
 
   /** Tracker mode only: shows the job list of the published site instead of
    *  the local copy (until the page is reloaded). No token or cookie goes there. */

@@ -940,6 +940,11 @@ const SemiTracker = (() => {
     return "Something went wrong on the tracker (HTTP " + status + ")" + (msg ? ": " + msg : "") + ".";
   }
 
+  /** "1 application", "2 applications" (many defaults to one + "s"). */
+  function plural(n, one, many) {
+    return n + " " + (n === 1 ? one : many || one + "s");
+  }
+
   function endSentence(s) {
     return /[.!?)]$/.test(s) ? s : s + ".";
   }
@@ -966,9 +971,9 @@ const SemiTracker = (() => {
     return x.markdown === y.markdown && x.text === y.text;
   }
 
-  /** The Settings statuses box (one per line) -> {list} or {error}: 1-40
-   *  characters, no duplicates, Saved and Applied kept (as settings.validate),
-   *  and stricter than the server so far: no control characters, at most 50. */
+  /** The Settings statuses box (one per line) -> {list} or {error}. The same
+   *  rules as settings.validate: 1-40 characters, no control characters, no
+   *  duplicates, Saved and Applied kept, at most 50. */
   function parseStatuses(text) {
     const list = [];
     for (const raw of str(text).split(/\r?\n/)) {
@@ -992,21 +997,35 @@ const SemiTracker = (() => {
     return n("create") + " new, " + n("skip") + " already tracked, " + n("unknown") + " unknown";
   }
 
-  /** An https:// Pages address as origin + path with a trailing slash, or ""
-   *  (not https, user name or password in it, a backslash or space, no dot in
-   *  the host name). The query and fragment are dropped. */
+  /** A published-site address cleaned exactly like apptracker/settings.py
+   *  clean_pages_url: "https://host[:port]/path/", or "" when it is empty or
+   *  not accepted (not https, a user name or password, a backslash, space or
+   *  control character, a query or fragment, a host that is not a DNS name, a
+   *  bad port, a path with other than A-Z a-z 0-9 . _ ~ % / -). */
   function pagesUrl(s) {
     const raw = str(s).trim();
-    if (!raw || /[\\\s]/.test(raw) || typeof URL !== "function") return "";
-    let u;
-    try {
-      u = new URL(raw);
-    } catch (e) {
+    if (!raw || raw.length > 2000 || /[\\\s\u0000-\u001f\u007f?#]/.test(raw)) return "";
+    if (!/^https:\/\//i.test(raw)) return "";
+    const rest = raw.slice(8);
+    const slash = rest.indexOf("/");
+    const netloc = slash < 0 ? rest : rest.slice(0, slash);
+    const path = slash < 0 ? "/" : rest.slice(slash);
+    if (netloc.includes("@")) return "";
+    const m = /^([^:]*)(?::(\d*))?$/.exec(netloc);
+    if (!m) return "";
+    const host = m[1].toLowerCase().replace(/\.+$/, "");
+    const port = m[2] ? Number(m[2]) : null;
+    if (!/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/.test(host)) {
       return "";
     }
-    if (u.protocol !== "https:" || u.username || u.password || !/^[^.]+(\.[^.]+)+$/.test(u.hostname)) return "";
-    return u.origin + u.pathname.replace(/\/*$/, "/");
+    const last = host.slice(host.lastIndexOf(".") + 1);
+    if (/^\d+$/.test(last) || /^0x[0-9a-f]*$/.test(last)) return "";   // an IPv4 address, not a name
+    if (port !== null && !(port >= 1 && port <= 65535)) return "";
+    if (!/^\/[A-Za-z0-9._~%/-]*$/.test(path)) return "";
+    return "https://" + (port === null || port === 443 ? host : host + ":" + port)
+      + (path.endsWith("/") ? path : path + "/");
   }
+
 
   class ApiError extends Error {
     constructor(status, body) {
@@ -2031,7 +2050,7 @@ const SemiTracker = (() => {
         st.saving = false;
         dlg.close("saved");
         const saved = picker.files.filter((f) => f.done).length;
-        toast("Applied: " + label + (saved ? " (" + saved + (saved === 1 ? " file" : " files")
+        toast("Applied: " + label + (saved ? " (" + plural(saved, "file")
           + " saved)." : "."));
         for (const note of up.notes) toast(note, "warn", true);
       } catch (e) {
@@ -2595,8 +2614,8 @@ const SemiTracker = (() => {
       ui.appsEmpty.appendChild(el("p", "", "Choose a status on any job in the Jobs view to start"
         + " tracking it."));
     } else {
-      ui.appsCount.textContent = (rows.length === apps.length ? apps.length + " applications"
-        : rows.length + " of " + apps.length + " applications")
+      ui.appsCount.textContent = (rows.length === apps.length ? plural(apps.length, "application")
+        : rows.length + " of " + plural(apps.length, "application"))
         + (q && !search ? " · searching…" : "");
       if (!rows.length) ui.appsEmpty.appendChild(el("p", "", "No applications match."));
     }
@@ -2616,7 +2635,8 @@ const SemiTracker = (() => {
       const full = await api("GET", appPath(id));
       if (seq !== detailSeq || current.view !== "app" || current.id !== id) return;
       detail = full;
-      jdTerms = search ? search.terms : null;
+      // The highlight follows the current search text (none when the box is empty).
+      jdTerms = appsQuery.q.trim() ? searchTerms(appsQuery.q) : null;
       upsert(full);
       if (current.view === "app" && detail && detail.id === id) renderDetail();
     } catch (e) {
@@ -3475,7 +3495,7 @@ const SemiTracker = (() => {
     const list = cvList || [];
     ui.cvsBody.textContent = "";
     ui.cvsTable.hidden = !list.length;
-    sayIn(ui.cvsMsg, list.length ? list.length + (list.length === 1 ? " CV" : " different CVs")
+    sayIn(ui.cvsMsg, list.length ? (list.length === 1 ? "1 CV" : list.length + " different CVs")
       : "No CVs saved yet. Add one in the Applied panel or with Add file in an application.");
     const now = today();
     for (const c of list) {
@@ -3500,7 +3520,7 @@ const SemiTracker = (() => {
       const uses = cvUses(c);
       const first = uses[0] || {};
       const tdUses = el("td", "tr-cv-uses");
-      tdUses.appendChild(el("span", "", uses.length + (uses.length === 1 ? " application" : " applications")));
+      tdUses.appendChild(el("span", "", plural(uses.length, "application")));
       const ul = el("ul", "tr-cv-apps");
       for (const u of uses.slice(0, 10)) {
         const li = el("li");
@@ -3593,6 +3613,17 @@ const SemiTracker = (() => {
       return;
     }
     renderSettings();
+  }
+
+  /** The server's note on a saved Pages address it can't use (not fatal: the
+   *  data folder still works), shown next to the address field; "" when none. */
+  function pagesErrorNote(state, id) {
+    const msg = state && typeof state.pages_url_error === "string" ? state.pages_url_error.trim() : "";
+    if (!msg) return "";
+    const p = el("p", "tr-error tr-pages-error", "The saved address can't be used: " + endSentence(msg)
+      + " Correct it (or clear it) and save.");
+    p.id = id;
+    return p;
   }
 
   /** Settings may be on screen before setup-state told us the Pages address. */
@@ -3707,14 +3738,14 @@ const SemiTracker = (() => {
         throw new Error("Could not load " + pagesAtLoad + "data/jobs.json (" + (e && e.message ? e.message : e)
           + "). Check the address; after changing it, reload the page.");
       }
-      return "Showing " + res.count + " jobs from your published site" + (res.generated_at
+      return "Showing " + plural(res.count, "job") + " from your published site" + (res.generated_at
         ? " (updated " + fmtDateTime(res.generated_at) + ")" : "") + " in this tab. Reload the page to go back"
         + " to the local list.";
     }));
     loadPages.id = "tr-set-load";
     loadPages.disabled = !pagesAtLoad;      // syncLoadButton() updates it later
     jobsSec.append(field("Address of your published job site", pages, "tr-set-pages", "tr-grow"),
-                   savePages, pagesLine,
+                   pagesErrorNote(d, "tr-set-pages-error"), savePages, pagesLine,
                    hint("Secondary option: if the local list is old, show the published one in this tab."
                      + " Posting closed, reposts and Needs attention keep using the local list."),
                    loadPages, loadLine);
@@ -3775,7 +3806,7 @@ const SemiTracker = (() => {
       const res = await api("POST", "/backup");
       const kept = Array.isArray(res.kept) ? res.kept.length : 0;
       return "Saved " + str(res.path) + (res.size ? " (" + fmtSize(res.size) + ")" : "") + ". Keeping the"
-        + " newest " + kept + (kept === 1 ? " backup" : " backups") + " in backups/"
+        + " newest " + plural(kept, "backup") + " in backups/"
         + (Array.isArray(res.deleted) && res.deleted.length ? "; removed " + res.deleted.length + " older." : ".");
     }));
     backup.id = "tr-set-backup";
@@ -3804,7 +3835,7 @@ const SemiTracker = (() => {
     const ics = button("Export calendar (.ics)", "btn", () => runAction(ics, icsLine, async () => {
       const res = await api("POST", "/export/ics");
       const n = Number(res.events) || 0;
-      return "Wrote " + n + (n === 1 ? " event" : " events") + " (interviews and follow-ups) to " + str(res.path)
+      return "Wrote " + plural(n, "event") + " (interviews and follow-ups) to " + str(res.path)
         + ". Import that file in your calendar app.";
     }));
     ics.id = "tr-set-ics";
@@ -3910,8 +3941,7 @@ const SemiTracker = (() => {
       box.appendChild(hint("Not in the job list: closed more than 30 days ago, or from another site."));
       box.appendChild(idList(unknown.map((x) => str(x))));
     }
-    const go = button(create.length ? "Import " + create.length + (create.length === 1 ? " application"
-      : " applications") : "Nothing to import", "btn tr-primary", () => runAction(go, line, async () => {
+    const go = button(create.length ? "Import " + plural(create.length, "application") : "Nothing to import", "btn tr-primary", () => runAction(go, line, async () => {
       const res = await api("POST", "/marks/import", data);
       const n = (k) => (Array.isArray(res[k]) ? res[k].length : 0);
       box.textContent = "";
@@ -3960,6 +3990,7 @@ const SemiTracker = (() => {
                       + "Not inside the semi-jobs repository. A folder in OneDrive or Dropbox lets you"
                       + " read report.html on your phone."),
                     field("Your published job site (confirm or correct)", pages, "tr-fr-pages"),
+                    pagesErrorNote(s, "tr-fr-pages-error"),
                     hint("Used by \"Load from my published site\" in Settings."), err);
     const save = async () => {
       const value = folder.value.trim();
@@ -4093,7 +4124,7 @@ const SemiTracker = (() => {
     safeHref, parseMarkdown, renderMarkdown, searchTerms, highlightSegments, appendHighlighted,
     appendParts, isApplied, dayOf, sortApps, filterApps, statusCounts, attentionGroups,
     jobSnapshot, extOf, fmtSize, checkFile, guessKind, friendlyError, realDay, isoDate, addDays,
-    fmtDay, fmtDateTime, interviewValue, routeOf, ACCEPT, MAX_FILE_BYTES, DEFAULT_STATUSES,
+    fmtDay, fmtDateTime, interviewValue, routeOf, plural, ACCEPT, MAX_FILE_BYTES, DEFAULT_STATUSES,
     changedFields, sameJd, parseStatuses, marksPlanSummary, pagesUrl, DEFAULT_PAGES_URL,
   };
 })();

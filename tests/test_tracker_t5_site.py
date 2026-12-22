@@ -61,7 +61,7 @@ assert.strictEqual(T.marksPlanSummary(null), "0 new, 0 already tracked, 0 unknow
 assert.strictEqual(T.pagesUrl("https://nguyendangdrexel.github.io/semi-jobs"), T.DEFAULT_PAGES_URL);
 assert.strictEqual(T.pagesUrl(" https://a.example "), "https://a.example/");
 // only origin + path are kept
-assert.strictEqual(T.pagesUrl("https://A.Example/semi-jobs?x=1#top"), "https://a.example/semi-jobs/");
+assert.strictEqual(T.pagesUrl("https://A.Example/semi-jobs?x=1#top"), "");     // like the server: refused
 const TRICKS = ["https://user:pw@evil.example/", "https://good.github.io@evil.example/",
                 "https://evil.example\\@good.github.io/", "https://evil.example\\.good.github.io/",
                 "https://:pw@evil.example/", "https://a.example/ x", "http://a.example/",
@@ -73,7 +73,10 @@ for (const bad of TRICKS) {
 }
 assert.strictEqual(S.pagesDataUrl(T.DEFAULT_PAGES_URL, "jobs.json"), T.DEFAULT_PAGES_URL + "data/jobs.json");
 assert.strictEqual(S.pagesDataUrl("https://a.example/x", "jobs.json"), "https://a.example/x/data/jobs.json");
-assert.strictEqual(S.pagesDataUrl("https://a.example/x/?q=1#f", "jobs.json"), "https://a.example/x/data/jobs.json");
+assert.strictEqual(S.pagesDataUrl("https://a.example/x/?q=1#f", "jobs.json"), null);
+assert.strictEqual(T.plural(1, "application"), "1 application");
+assert.strictEqual(T.plural(0, "job"), "0 jobs");
+assert.strictEqual(T.plural(2, "match", "matches"), "2 matches");
 
 // marks export: at most MAX_MARKS (the tracker refuses more), the most recent ones
 const small = S.marksExport({saved: {a: "2026-01-01", b: "2026-03-01", c: true},
@@ -514,8 +517,10 @@ function respond(c) {
     return {body: Object.assign({}, created, {jd_markdown: "x", jd_text: "x", jd_html_saved: false})};
   }
   if (u === "/api/applications/app-1" && c.method === "GET") {
-    return {body: Object.assign(view(), {jd_markdown: "x", jd_text: "x", jd_html_saved: false})};
+    return {body: Object.assign(view(), {jd_markdown: "Etch process work", jd_text: "x", jd_html_saved: false})};
   }
+  if (u.startsWith("/api/search?")) return {body: {query: "etch", mode: "fts5", results: [{id: "app-1", fields: ["jd"],
+                                                                                         snippets: []}]}};
   return {status: 500, text: "Internal Server Error"};
 }
 const pdf = () => new File(["%PDF-1.4\n"], "cv.pdf", {type: "application/pdf"});
@@ -630,6 +635,27 @@ const ctrlEnter = (dlg) => dlg.dispatchEvent(makeEvent("keydown", {key: "Enter",
   byText(top(doc), "button", "Cancel").click();
   await settle(20);
   assert.strictEqual(dialogs(doc).length, 0);
+
+  // the detail's Highlight box follows the current search text, and is empty without one
+  const hlBox = () => doc.querySelector("#tr-detail .tr-jd input");
+  T.navigate("applications");
+  await settle(20);
+  const q = doc.getElementById("tr-q");
+  q.value = "etch";
+  q.dispatchEvent(makeEvent("input"));
+  await settle(400);
+  T.navigate("app", "app-1");
+  await settle(60);
+  assert.strictEqual(hlBox().value, "etch");
+  assert.deepStrictEqual(doc.querySelectorAll("#tr-detail .tr-jd mark").map((m) => m.textContent), ["Etch"]);
+  T.navigate("applications");
+  await settle(20);
+  q.value = "";
+  q.dispatchEvent(makeEvent("input"));
+  T.navigate("app", "app-1");                 // before the search debounce runs
+  await settle(60);
+  assert.strictEqual(hlBox().value, "");
+  assert.strictEqual(doc.querySelectorAll("#tr-detail .tr-jd mark").length, 0);
   tokenRule(calls);
   assert.deepStrictEqual(doc.inlineHandlers, []);
   assert.deepStrictEqual(doc.inlineStyles, []);
@@ -732,7 +758,13 @@ function respond(c) {
   if (u === "/api/setup-state") {
     return {body: {configured: !state.broken, needs_setup: state.broken,
                    setup_error: state.broken ? "the folder D:\\Jobs does not exist" : null,
-                   data_folder: "D:\\Jobs", default_data_folder: DEFAULT_FOLDER, pages_url: PAGES}};
+                   pages_url_error: state.broken ? "Pages URL cannot contain a user name or password" : null,
+                   data_folder: "D:\\Jobs", default_data_folder: DEFAULT_FOLDER, pages_url: state.broken ? "" : PAGES}};
+  }
+  if (u === "/api/settings" && c.method === "GET") {
+    return {body: {configured: true, setup_error: null, pages_url_error: "Pages URL must be an https:// address",
+                   settings: {data_folder: "E:\\Jobs", pages_url: "", statuses: STATUSES, stale_days: 21, cv_names: {}},
+                   jobs_loaded: true, jobs_count: 4, closed_count: 0, jobs_dir: "x", index_mode: "fts5"}};
   }
   if (u === "/api/settings" && c.method === "POST") {
     state.broken = false;
@@ -744,7 +776,7 @@ function respond(c) {
   return {status: 500, text: "Internal Server Error"};
 }
 (async () => {
-  const {doc, calls} = await start({respond});
+  const {doc, calls, T} = await start({respond});
   const notice = doc.querySelector(".tr-setup");
   assert.ok(byText(notice, "button", "Fix the data folder") && !byText(notice, "button", "Set up the tracker"));
   let dlg = top(doc);
@@ -752,6 +784,9 @@ function respond(c) {
   assert.ok(!dlg.textContent.includes("Welcome"));
   assert.ok(dlg.textContent.includes("the folder D:\\Jobs does not exist"));
   assert.strictEqual(doc.getElementById("tr-fr-folder").value, "D:\\Jobs");
+  // a stored Pages URL the server ignored: shown at the address field, not as a folder error
+  assert.match(doc.getElementById("tr-fr-pages-error").textContent, /cannot contain a user name or password/);
+  assert.strictEqual(doc.getElementById("tr-fr-pages").value, PAGES);
   doc.getElementById("tr-fr-folder").value = "E:\\Jobs";
   doc.getElementById("tr-fr-pages").value = "https://other.example/jobs";              // corrected
   byText(dlg, "button", "Use this folder").click();
@@ -761,6 +796,10 @@ function respond(c) {
   assert.strictEqual(dialogs(doc).length, 0);                                          // no tour after a fix
   assert.ok(notice.hidden);
   assert.ok(doc.querySelector(".tr-toasts").textContent.includes("Reload the page to load from the new address"));
+  T.navigate("settings");
+  await settle(60);
+  assert.match(doc.getElementById("tr-set-pages-error").textContent, /must be an https:\/\/ address/);
+  assert.ok(!doc.querySelector("#tr-settings .tr-set").textContent.includes("must be an https"));   // not the folder section
   tokenRule(calls);
   console.log("OK");
   process.exit(0);
@@ -808,3 +847,42 @@ function respond(c) {
 @needs_node
 def test_load_from_published_site_is_enabled_when_opening_at_settings(tmp_path):
     assert _run_node(tmp_path, LATE_STATE, TOKEN).strip().endswith("OK")
+
+
+# ---------------------------------------------------------------- the page accepts what the server accepts
+
+PAGES_CASES = [
+    "", "   ", "https://nguyendangdrexel.github.io/semi-jobs", "https://nguyendangdrexel.github.io/semi-jobs/",
+    " HTTPS://Good.Example.COM/a/b ", "https://a.example", "https://a.example.", "https://a.example:443/x",
+    "https://a.example:8443/x", "https://a.example:0/", "https://a.example:65536/", "https://a.example:/x",
+    "https://a.example:44:3/", "https://a.example:abc/", "https://user:pw@evil.example/",
+    "https://good.github.io@evil.example/", "https://evil.example\\@good.github.io/", "https://:pw@evil.example/",
+    "https://a.example/x?y=1", "https://a.example/#f", "https://a.example/a b", "https://a.example/\u0007",
+    "http://a.example/", "ftp://a.example/", "javascript:alert(1)", "//a.example/", "https://", "https:///x",
+    "https://localhost/", "https://[::1]/", "https://1.2.3.4/", "https://-bad.example/", "https://bad-.example/",
+    "https://a..example/", "https://xn--bcher-kva.example/", "https://bücher.example/",
+    "https://a.example/%41~._-/", "https://a.example/<x>/", "https://a.example/a'b", "https://a.example/a;b",
+    "https://" + "a" * 64 + ".example/", "https://a.example/" + "x" * 2000, "https://a.example//x",
+    "https:/a.example/", "https:\\\\a.example/", "https://a.example\t/",
+]
+
+PAGES_JS = r"""
+const S = require(process.argv[2]);
+const T = require(process.argv[3]);
+const cases = JSON.parse(require("fs").readFileSync("cases.json", "utf8"));
+console.log(JSON.stringify(cases.map((c) => [T.pagesUrl(c), S.pagesDataUrl(c, "jobs.json")])));
+"""
+
+
+@needs_node
+def test_pages_url_rules_match_the_server(tmp_path):
+    from apptracker import settings as st
+    (tmp_path / "cases.json").write_text(json.dumps(PAGES_CASES), encoding="utf-8")
+    page = json.loads(_run_node(tmp_path, PAGES_JS).strip().splitlines()[-1])
+    for case, (url, data_url) in zip(PAGES_CASES, page):
+        try:
+            want = st.clean_pages_url(case)
+        except st.SettingsError:
+            want = ""
+        assert url == want, (case, url, want)
+        assert data_url == (want + "data/jobs.json" if want else None), case
