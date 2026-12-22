@@ -202,7 +202,7 @@ def test_paths_too_long_counts_against_the_new_root(tmp_path):
     short_root = Path("C:/") / "d" if os.name == "nt" else Path("/d")
     assert storage.paths_too_long(short_root, [src]) == []
     storage.check_move_target(short_root, [src])                 # fits: no error
-    deep_root = short_root / ("x" * 140)
+    deep_root = short_root / ("x" * 150)          # both paths > 259 on Windows and on Linux ("/d" is 2 shorter than "C:\d")
     found = storage.paths_too_long(deep_root, [src])
     rels = sorted(Path(r).as_posix() for r, _ in found)
     assert rels == ["applications/app1/" + long_name, "trash/app2/" + long_name]
