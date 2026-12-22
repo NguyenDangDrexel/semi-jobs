@@ -1,0 +1,166 @@
+# Daily scrape + GitHub Pages deploy (SCRAPER_SPEC.md section 11).
+#
+# schedule / workflow_dispatch: tests -> scrape -> commit site/data/ and state/
+#   ("data: YYYY-MM-DD", as github-actions[bot]) -> deploy site/ to Pages.
+# push to main: tests -> deploy the data already in the repo. No scrape.
+#
+# If the scrape step fails or times out, nothing is committed, the data
+# already in the repo is restored (half-written files dropped) and deployed,
+# and the run is marked failed at the
+# end so GitHub emails the owner. (The scraper itself catches every
+# company's errors, so this only happens on a crash.)
+#
+# The bot's data commit is pushed with GITHUB_TOKEN, and GitHub does not start
+# workflows for pushes made with GITHUB_TOKEN, so it cannot loop. The `if:` on
+# the build job is a second guard in case a token that does trigger workflows
+# is ever used.
+#
+# Action versions checked on 2026-12-22 (latest major of each official action).
+
+name: update
+
+on:
+  schedule:
+    - cron: "17 11 * * *"     # daily 11:17 UTC, about 6-7 AM US Eastern
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write     # push the daily data commit
+  pages: write        # deploy to GitHub Pages
+  id-token: write     # required by actions/deploy-pages
+
+# Runs wait in line, first in first out. Without `queue: max` a newer pending
+# run cancels the older pending one, which could drop a scheduled scrape.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency
+concurrency:
+  group: semi-jobs-update
+  cancel-in-progress: false   # never cancel a scrape halfway
+  queue: max                  # keep every pending run (up to 100), not just the newest
+
+jobs:
+  build:
+    if: >-
+      github.event_name != 'push' ||
+      !startsWith(github.event.head_commit.message, 'data: ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      scrape: ${{ steps.scrape.outcome }}
+    env:
+      # User-Agent carries the real repo URL (scraper/http.py).
+      SEMI_JOBS_REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+      # RSS links (scraper/export.py). Empty -> https://<owner>.github.io/<repo>/.
+      # Set a repository variable only for a custom domain.
+      SEMI_JOBS_SITE_URL: ${{ vars.SEMI_JOBS_SITE_URL }}
+      PYTHONUTF8: "1"
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # The branch tip when the job starts, not the triggering commit, so a
+          # run that waited behind a scrape sees (and deploys) its data commit.
+          ref: ${{ github.ref }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Scrape
+        id: scrape
+        if: github.event_name != 'push'
+        continue-on-error: true   # deploy the existing data even if this fails
+        timeout-minutes: 22
+        run: python -m scraper
+
+      - name: Commit data
+        if: github.event_name != 'push' && steps.scrape.outcome == 'success'
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A site/data state
+          if git diff --cached --quiet; then
+            echo "No data changes to commit."
+            exit 0
+          fi
+          git commit -m "data: $(date -u +%Y-%m-%d)"
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:$BRANCH"; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              break
+            fi
+            echo "Push rejected (attempt $attempt); rebasing on origin/$BRANCH."
+            git fetch origin "$BRANCH"
+            git rebase "origin/$BRANCH"
+          done
+          echo "::error::Could not push the data commit."
+          exit 1
+
+      - name: Restore the previous data if the update failed
+        if: steps.scrape.outcome == 'failure'
+        run: |
+          # Drop anything a crashed or timed-out scrape half-wrote (and stray
+          # .tmp files) so the previous, committed data is deployed. Each path
+          # on its own: one with nothing committed yet (first run) must not
+          # stop the other from being restored.
+          for d in site/data state; do
+            git checkout -- "$d" 2>/dev/null || echo "Nothing committed in $d yet."
+          done
+          git clean -fdq site/data state
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v6
+
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+      - name: Report a failed scrape
+        if: needs.build.outputs.scrape == 'failure'
+        run: |
+          echo "::error::The scrape step failed or timed out. The site was redeployed with the previous data; see the build job's log."
+          exit 1
+
+  # Belt and braces against GitHub's 60-day inactivity pause of scheduled
+  # workflows in public repos (see README, "Keeping the daily schedule alive").
+  # The daily data commit should already count as activity; this re-enables
+  # the workflow through the documented REST API and never fails the run.
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update.yml/enable"
