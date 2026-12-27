@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-12-26T14:05:43Z",
+ "generated_at": "2026-12-27T20:28:42Z",
  "summary": {
   "companies": 35,
   "ok": 26,
@@ -30,9 +30,9 @@
    "interns": 37,
    "other": 0,
    "new": 11,
-   "duration_s": 80.8,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 79.7,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Samsung Austin Semiconductor",
@@ -47,7 +47,7 @@
    },
    "ok": true,
    "error": null,
-   "total": 591,
+   "total": 592,
    "fetched": 284,
    "us": 284,
    "matched": 96,
@@ -55,9 +55,9 @@
    "interns": 2,
    "other": 0,
    "new": 2,
-   "duration_s": 13.2,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 12.6,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Analog Devices",
@@ -80,9 +80,9 @@
    "interns": 26,
    "other": 0,
    "new": 4,
-   "duration_s": 9.5,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 8.3,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Microchip",
@@ -97,7 +97,7 @@
    },
    "ok": true,
    "error": null,
-   "total": 531,
+   "total": 530,
    "fetched": 244,
    "us": 244,
    "matched": 14,
@@ -105,9 +105,9 @@
    "interns": 3,
    "other": 0,
    "new": 2,
-   "duration_s": 8.9,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 9.5,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "NXP",
@@ -122,17 +122,17 @@
    },
    "ok": true,
    "error": null,
-   "total": 808,
-   "fetched": 184,
-   "us": 184,
+   "total": 806,
+   "fetched": 183,
+   "us": 183,
    "matched": 28,
    "full_time": 24,
    "interns": 4,
    "other": 0,
    "new": 1,
-   "duration_s": 5.9,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 6.0,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Wolfspeed",
@@ -155,9 +155,9 @@
    "interns": 6,
    "other": 0,
    "new": 1,
-   "duration_s": 4.9,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 5.2,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Lumentum",
@@ -180,9 +180,9 @@
    "interns": 7,
    "other": 0,
    "new": 1,
-   "duration_s": 8.1,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 7.5,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "KLA",
@@ -208,9 +208,9 @@
    "interns": 38,
    "other": 0,
    "new": 2,
-   "duration_s": 19.8,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 19.0,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Entegris",
@@ -225,7 +225,7 @@
    },
    "ok": true,
    "error": null,
-   "total": 606,
+   "total": 605,
    "fetched": 340,
    "us": 340,
    "matched": 33,
@@ -233,9 +233,9 @@
    "interns": 20,
    "other": 0,
    "new": 1,
-   "duration_s": 9.2,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 9.5,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Silfex",
@@ -258,9 +258,9 @@
    "interns": 0,
    "other": 0,
    "new": 0,
-   "duration_s": 1.3,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 1.5,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Intel",
@@ -275,17 +275,17 @@
    },
    "ok": true,
    "error": null,
-   "total": 808,
-   "fetched": 808,
+   "total": 805,
+   "fetched": 805,
    "us": 468,
    "matched": 124,
    "full_time": 118,
    "interns": 6,
    "other": 0,
    "new": 11,
-   "duration_s": 29.5,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 28.0,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "NVIDIA",
@@ -300,17 +300,17 @@
    },
    "ok": true,
    "error": null,
-   "total": 2653,
-   "fetched": 1518,
-   "us": 1518,
+   "total": 2651,
+   "fetched": 1516,
+   "us": 1516,
    "matched": 88,
    "full_time": 49,
    "interns": 39,
    "other": 0,
    "new": 1,
-   "duration_s": 53.2,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 53.0,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "GlobalFoundries",
@@ -325,7 +325,7 @@
    },
    "ok": true,
    "error": null,
-   "total": 924,
+   "total": 923,
    "fetched": 440,
    "us": 440,
    "matched": 91,
@@ -333,9 +333,9 @@
    "interns": 18,
    "other": 0,
    "new": 5,
-   "duration_s": 12.2,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 12.4,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Broadcom",
@@ -359,8 +359,8 @@
    "other": 0,
    "new": 1,
    "duration_s": 13.8,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Marvell",
@@ -375,17 +375,17 @@
    },
    "ok": true,
    "error": null,
-   "total": 451,
-   "fetched": 236,
-   "us": 236,
+   "total": 450,
+   "fetched": 235,
+   "us": 235,
    "matched": 30,
    "full_time": 24,
    "interns": 6,
    "other": 0,
    "new": 3,
-   "duration_s": 7.0,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 6.6,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Applied Materials",
@@ -400,7 +400,7 @@
    },
    "ok": true,
    "error": null,
-   "total": 2204,
+   "total": 2202,
    "fetched": 1033,
    "us": 1033,
    "matched": 149,
@@ -408,9 +408,9 @@
    "interns": 25,
    "other": 0,
    "new": 8,
-   "duration_s": 29.4,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 28.5,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Cadence",
@@ -426,16 +426,16 @@
    "ok": true,
    "error": null,
    "total": 672,
-   "fetched": 176,
-   "us": 176,
+   "fetched": 177,
+   "us": 177,
    "matched": 6,
    "full_time": 3,
    "interns": 3,
    "other": 0,
    "new": 0,
-   "duration_s": 5.1,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 5.4,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Amkor Technology",
@@ -624,9 +624,9 @@
    "interns": 0,
    "other": 0,
    "new": 0,
-   "duration_s": 0.4,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 0.3,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Lightmatter",
@@ -648,8 +648,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.4,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "PsiQuantum",
@@ -670,9 +670,9 @@
    "interns": 0,
    "other": 0,
    "new": 0,
-   "duration_s": 0.2,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 0.1,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Substrate",
@@ -694,8 +694,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.0,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Fab2 (formerly Atomic Semi)",
@@ -717,8 +717,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.5,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Etched",
@@ -740,8 +740,8 @@
    "other": 0,
    "new": 1,
    "duration_s": 0.6,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Tenstorrent",
@@ -762,9 +762,9 @@
    "interns": 0,
    "other": 0,
    "new": 0,
-   "duration_s": 0.0,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "duration_s": 0.1,
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "d-Matrix",
@@ -786,8 +786,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.4,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "SambaNova",
@@ -809,8 +809,8 @@
    "other": 0,
    "new": 0,
    "duration_s": 0.1,
-   "last_success": "2026-12-26T14:05:43Z",
-   "last_run": "2026-12-26T14:05:43Z"
+   "last_success": "2026-12-27T20:28:42Z",
+   "last_run": "2026-12-27T20:28:42Z"
   },
   {
    "name": "Ayar Labs",
